@@ -3,7 +3,7 @@ import Icon from '../components/Icon';
 
 const SERVICES = [
   { id: 'documents', icon: 'document', title: 'Document requests', description: 'Request certificates and other barangay documents.' },
-  { id: 'court', icon: 'calendar', title: 'Court scheduling', description: 'Check availability and reserve a court time.' },
+  { id: 'court', icon: 'court', title: 'Court scheduling', description: 'Check availability and reserve a court time.' },
   { id: 'clinic', icon: 'clinic', title: 'Clinic appointments', description: 'See clinic services and book a visit.' },
 ];
 
