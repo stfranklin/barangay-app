@@ -6,10 +6,10 @@ export function Btn({ label, onPress, disabled, outline }) {
       onPress={onPress}
       disabled={disabled}
       className={`mt-4 items-center rounded-xl py-3 active:opacity-80 ${
-        disabled ? 'bg-line' : outline ? 'border border-line' : 'bg-crimson'
+        disabled ? 'bg-line' : outline ? 'border border-crimson bg-card' : 'bg-crimson'
       }`}
     >
-      <Text className='font-semibold text-white'>{label}</Text>
+      <Text className={`font-semibold ${disabled ? 'text-muted' : outline ? 'text-crimson' : 'text-white'}`}>{label}</Text>
     </Pressable>
   );
 }
