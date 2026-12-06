@@ -5,6 +5,7 @@ create extension if not exists btree_gist;
 create table profiles (
   id uuid primary key references auth.users on delete cascade,
   full_name text, email text, address text, contact text,
+  id_path text, proof_path text, id_address_matches boolean,
   role text not null default 'resident' check (role in ('resident','admin')),
   active boolean not null default true,
   created_at timestamptz default now()

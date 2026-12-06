@@ -28,6 +28,14 @@ export default function Icon({ name, color = '#D1D5DB', size = 22 }) {
       <View style={[base, { left: size * 0.51, top: size * 0.54, width: stroke * 1.5, height: stroke * 1.5 }]} />
       <View style={[base, { left: size * 0.71, top: size * 0.54, width: stroke * 1.5, height: stroke * 1.5 }]} />
     </>;
+  } else if (name === 'court') {
+    shape = <>
+      <View style={[frame, { left: size * 0.08, top: size * 0.12, width: size * 0.84, height: size * 0.76, borderRadius: size * 0.06 }]} />
+      <View style={[base, { left: size * 0.49, top: size * 0.13, width: stroke, height: size * 0.74 }]} />
+      <View style={[frame, { left: size * 0.36, top: size * 0.37, width: size * 0.28, height: size * 0.28, borderRadius: size }]} />
+      <View style={[frame, { left: size * 0.09, top: size * 0.32, width: size * 0.17, height: size * 0.36, borderRadius: size * 0.04 }]} />
+      <View style={[frame, { left: size * 0.74, top: size * 0.32, width: size * 0.17, height: size * 0.36, borderRadius: size * 0.04 }]} />
+    </>;
   } else if (name === 'settings') {
     const teeth = [
       { left: 0.43, top: 0.03, width: 0.14, height: 0.3, rotate: '0deg' },

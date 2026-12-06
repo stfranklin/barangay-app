@@ -69,6 +69,11 @@ Deno.serve(async (req: Request) => {
     user_metadata: { full_name: fullName, address, contact },
     app_metadata: { provisioned_by_admin: true },
   });
-  if (error) return response({ error: error.message }, 400);
+  if (error) {
+    if (error.code === 'email_exists' || /already (?:been )?registered|already exists/i.test(error.message)) {
+      return response({ error: 'Email already exists. Use a different email address.' }, 409);
+    }
+    return response({ error: error.message }, 400);
+  }
   return response({ id: data.user.id, email: data.user.email });
 });

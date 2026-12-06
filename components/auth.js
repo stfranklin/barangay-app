@@ -16,7 +16,7 @@ export function AuthProvider({ children }) {
     try {
       const { data, error } = await supabase
         .from('profiles')
-        .select('id, full_name, email, address, contact, role, active, status, reject_reason, id_path, created_at')
+        .select('id, full_name, email, address, contact, role, active, status, reject_reason, id_path, proof_path, id_address_matches, created_at')
         .eq('id', uid)
         .maybeSingle();
       if (requestId !== profileRequest.current) return;
@@ -94,24 +94,45 @@ export function AuthProvider({ children }) {
       password: fields.password,
       options: { data: { full_name: fields.name, address: fields.address, contact: fields.contact } },
     });
-    return { error: error?.message || null, needsConfirm: !error && !data.session };
+    if (error) {
+      let message = error.message;
+      if (/already (?:been )?registered|already exists|user_already_exists/i.test(message)) {
+        message = 'Email already exists. Sign in or use a different email address.';
+      }
+      return { error: message, needsConfirm: false };
+    }
+    if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      return { error: 'Email already exists. Sign in or use a different email address.', needsConfirm: false };
+    }
+    return { error: null, needsConfirm: !data.session };
   };
 
-  // Uploads the ID to the private bucket, then marks the account as waiting for review.
-  const submitId = async (file) => {
+  // Uploads verification documents to the private bucket, then marks the account as waiting for review.
+  const submitId = async (file, proofFile, addressOnId) => {
     const userId = session.user.id;
-    const ext = (file.name?.split('.').pop() || 'jpg').toLowerCase();
-    const path = `${userId}/${Date.now()}.${ext}`;
+    const uploadFile = async (selectedFile, label) => {
+      const ext = (selectedFile.name?.split('.').pop() || 'jpg').toLowerCase();
+      const path = `${userId}/${Date.now()}-${label}.${ext}`;
+      const body = await (await fetch(selectedFile.uri)).arrayBuffer();
+      const { error } = await supabase.storage.from('ids').upload(path, body, { contentType: selectedFile.mimeType || 'image/jpeg' });
+      if (error) throw error;
+      return path;
+    };
+
     try {
-      const body = await (await fetch(file.uri)).arrayBuffer();
-      const { error: uploadError } = await supabase.storage.from('ids').upload(path, body, { contentType: file.mimeType || 'image/jpeg' });
-      if (uploadError) return uploadError.message;
+      const idPath = await uploadFile(file, 'id');
+      const proofPath = proofFile ? await uploadFile(proofFile, 'residency') : null;
+      const { error } = await supabase.rpc('submit_id', {
+        p_path: idPath,
+        p_proof_path: proofPath,
+        p_address_on_id: addressOnId,
+      });
+      if (error) return error.message;
+      await loadProfile(userId);
+      return null;
     } catch (error) {
       return error?.message || 'Could not read the selected file.';
     }
-    const { error } = await supabase.rpc('submit_id', { p_path: path });
-    if (!error) await loadProfile(userId);
-    return error?.message || null;
   };
 
   const refreshProfile = () => (session ? loadProfile(session.user.id) : null);
@@ -125,6 +146,9 @@ export function AuthProvider({ children }) {
       if (details?.error) message = details.error;
     } catch {
       // Keep the SDK error when the function response has no JSON body.
+    }
+    if (/already (?:been )?registered|already exists|user_already_exists|email_exists/i.test(message)) {
+      message = 'Email already exists. Use a different email address.';
     }
     return { error: message };
   };

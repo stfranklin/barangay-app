@@ -36,7 +36,9 @@ export default function MonthCalendar({ selectedDate, onSelect, onMonthChange, m
   // Tell the parent which month is showing. The callback is kept in a ref, so a new function
   // on every parent render does not retrigger this (no render loops).
   const monthChangeRef = useRef(onMonthChange);
-  useEffect(() => { monthChangeRef.current = onMonthChange; }, [onMonthChange]);
+  useEffect(() => {
+    monthChangeRef.current = onMonthChange;
+  }, [onMonthChange]);
   useEffect(() => {
     monthChangeRef.current?.(new Date(view.getFullYear(), view.getMonth(), 1));
   }, [view]);
