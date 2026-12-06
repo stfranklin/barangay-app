@@ -48,6 +48,17 @@ end $$;
 revoke all on function public.submit_id(text), public.review_account(uuid, text, text) from public, anon;
 grant execute on function public.submit_id(text), public.review_account(uuid, text, text) to authenticated;
 
+-- Allow admins to deactivate/reactivate resident accounts.
+create or replace function public.set_resident_active(p_id uuid, p_active boolean)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'Only administrators can change account status.'; end if;
+  update public.profiles set active = p_active
+   where id = p_id and role = 'resident';
+end $$;
+revoke all on function public.set_resident_active(uuid, boolean) from public, anon;
+grant execute on function public.set_resident_active(uuid, boolean) to authenticated;
+
 -- Private bucket for ID photos: max 5 MB, images or PDF. Only the owner and admins can read.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('ids', 'ids', false, 5242880, array['image/jpeg','image/png','image/webp','application/pdf'])

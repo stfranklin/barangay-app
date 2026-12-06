@@ -59,6 +59,17 @@ create function is_admin() returns boolean language sql stable security definer 
   select exists (select 1 from profiles where id = auth.uid() and role = 'admin')
 $$;
 
+-- Admins can deactivate/reactivate resident accounts.
+create or replace function public.set_resident_active(p_id uuid, p_active boolean)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'Only administrators can change account status.'; end if;
+  update public.profiles set active = p_active
+   where id = p_id and role = 'resident';
+end $$;
+revoke all on function public.set_resident_active(uuid, boolean) from public, anon;
+grant execute on function public.set_resident_active(uuid, boolean) to authenticated;
+
 alter table profiles enable row level security;
 alter table requests enable row level security;
 alter table bookings enable row level security;
@@ -70,6 +81,8 @@ grant update (full_name, address, contact) on profiles to authenticated;
 
 create policy "read own or admin" on profiles for select using (id = auth.uid() or is_admin());
 create policy "update own" on profiles for update using (id = auth.uid());
+grant update (active) on profiles to authenticated;
+create policy "admin toggle active" on profiles for update using (is_admin()) with check (is_admin());
 
 create policy "read own or admin" on requests for select using (user_id = auth.uid() or is_admin());
 create policy "insert own" on requests for insert with check (user_id = auth.uid());
@@ -81,5 +94,16 @@ create policy "insert own" on bookings for insert with check (user_id = auth.uid
 create policy "admin update bookings" on bookings for update using (is_admin()) with check (is_admin());
 create policy "delete own or admin" on bookings for delete using (user_id = auth.uid() or is_admin());
 
--- Create the first administrator in Supabase Auth, then assign the role:
--- update profiles set role = 'admin' where id = (select id from auth.users where email = 'you@example.com');
+create table schedule_blocks (
+  id bigint generated always as identity primary key,
+  kind text not null check (kind in ('court','clinic')),
+  date date not null,
+  nurse text,
+  reason text,
+  created_at timestamptz default now()
+);
+
+alter table schedule_blocks enable row level security;
+grant select, insert, update, delete on public.schedule_blocks to authenticated;
+create policy "read all blocks" on schedule_blocks for select using (auth.uid() is not null);
+create policy "admin write blocks" on schedule_blocks for all using (is_admin());

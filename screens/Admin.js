@@ -31,13 +31,24 @@ export default function AdminDashboard() {
   const [reasons, setReasons] = useState({});
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [residentError, setResidentError] = useState('');
+  const [residentBusy, setResidentBusy] = useState(null);
+  const [courtBookings, setCourtBookings] = useState([]);
+  const [courtLoading, setCourtLoading] = useState(true);
+  const [courtError, setCourtError] = useState('');
+  const [courtBusy, setCourtBusy] = useState(null);
+  const [scheduleBlocks, setScheduleBlocks] = useState([]);
+  const [blocksLoading, setBlocksLoading] = useState(true);
+  const [blocksError, setBlocksError] = useState('');
+  const [blockBusy, setBlockBusy] = useState(false);
+  const [blockForm, setBlockForm] = useState({ kind: 'clinic', date: '', nurse: 'All nurses', reason: '' });
   const set = (key) => (value) => setForm((current) => ({ ...current, [key]: value }));
 
   const loadResidents = useCallback(async () => {
     setLoading(true);
     const { data, error: queryError } = await supabase
       .from('profiles')
-      .select('id, full_name, email, address, contact, created_at')
+      .select('id, full_name, email, address, contact, active, created_at')
       .eq('role', 'resident')
       .order('created_at', { ascending: false });
     setResidents(data || []);
@@ -68,6 +79,40 @@ export default function AdminDashboard() {
     setAppointmentsLoading(false);
   }, []);
 
+  const loadCourtBookings = useCallback(async () => {
+    setCourtLoading(true);
+    const { data, error: queryError } = await supabase
+      .from('bookings')
+      .select('id,user_id,date,time,start_time,end_time,hours,fee,status')
+      .eq('kind', 'court')
+      .order('date', { ascending: true });
+    if (queryError) {
+      setCourtError(queryError.message);
+      setCourtBookings([]);
+      setCourtLoading(false);
+      return;
+    }
+    const userIds = [...new Set((data || []).map((booking) => booking.user_id))];
+    const { data: profiles } = userIds.length
+      ? await supabase.from('profiles').select('id,full_name').in('id', userIds)
+      : { data: [] };
+    const names = new Map((profiles || []).map((resident) => [resident.id, resident.full_name]));
+    setCourtBookings((data || []).map((booking) => ({ ...booking, residentName: names.get(booking.user_id) || 'Resident' })));
+    setCourtError('');
+    setCourtLoading(false);
+  }, []);
+
+  const loadScheduleBlocks = useCallback(async () => {
+    setBlocksLoading(true);
+    const { data, error: queryError } = await supabase
+      .from('schedule_blocks')
+      .select('*')
+      .order('date', { ascending: true });
+    setBlocksError(queryError?.message || '');
+    setScheduleBlocks(data || []);
+    setBlocksLoading(false);
+  }, []);
+
   const loadDocRequests = useCallback(async () => {
     setDocsLoading(true);
     const { data, error: queryError } = await supabase.from('requests').select('*').order('created_at', { ascending: false });
@@ -86,7 +131,7 @@ export default function AdminDashboard() {
     setPendLoading(false);
   }, []);
 
-  useEffect(() => { loadResidents(); loadClinicAppointments(); loadDocRequests(); loadPending(); }, [loadResidents, loadClinicAppointments, loadDocRequests, loadPending]);
+  useEffect(() => { loadResidents(); loadClinicAppointments(); loadDocRequests(); loadPending(); loadCourtBookings(); loadScheduleBlocks(); }, [loadResidents, loadClinicAppointments, loadDocRequests, loadPending, loadCourtBookings, loadScheduleBlocks]);
 
   const viewId = async (p) => {
     const { data, error: urlError } = await supabase.storage.from('ids').createSignedUrl(p.id_path, 120);
@@ -110,6 +155,15 @@ export default function AdminDashboard() {
     setDocBusy(null);
   };
 
+  const toggleResidentActive = async (resident) => {
+    if (residentBusy === resident.id) return;
+    setResidentBusy(resident.id);
+    setResidentError('');
+    const { error: updateError } = await supabase.rpc('set_resident_active', { p_id: resident.id, p_active: !resident.active });
+    if (updateError) setResidentError(updateError.message); else await loadResidents();
+    setResidentBusy(null);
+  };
+
   const updateAppointmentStatus = async (appointment, status) => {
     setStatusBusy(appointment.id);
     setAppointmentsError('');
@@ -120,6 +174,50 @@ export default function AdminDashboard() {
     if (updateError) setAppointmentsError(clinicBookingError(updateError, 'Could not update the appointment. Please try again.'));
     else await loadClinicAppointments();
     setStatusBusy(null);
+  };
+
+  const updateCourtStatus = async (booking, status) => {
+    setCourtBusy(booking.id);
+    setCourtError('');
+    const { error: updateError } = await supabase.from('bookings')
+      .update({ status })
+      .eq('id', booking.id)
+      .eq('kind', 'court');
+    if (updateError) setCourtError(updateError.message);
+    else await loadCourtBookings();
+    setCourtBusy(null);
+  };
+
+  const addScheduleBlock = async () => {
+    const date = (blockForm.date || '').trim();
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      setBlocksError('Please enter a date in YYYY-MM-DD format.');
+      return;
+    }
+    setBlockBusy(true);
+    setBlocksError('');
+    const payload = {
+      kind: blockForm.kind,
+      date,
+      nurse: blockForm.kind === 'clinic' ? blockForm.nurse : null,
+      reason: (blockForm.reason || '').trim() || null,
+    };
+    const { error: insertError } = await supabase.from('schedule_blocks').insert(payload);
+    if (insertError) setBlocksError(insertError.message);
+    else {
+      setBlockForm({ kind: 'clinic', date: '', nurse: 'All nurses', reason: '' });
+      await loadScheduleBlocks();
+    }
+    setBlockBusy(false);
+  };
+
+  const removeScheduleBlock = async (blockId) => {
+    setBlockBusy(true);
+    setBlocksError('');
+    const { error: deleteError } = await supabase.from('schedule_blocks').delete().eq('id', blockId);
+    if (deleteError) setBlocksError(deleteError.message);
+    else await loadScheduleBlocks();
+    setBlockBusy(false);
   };
 
   const submit = async () => {
@@ -169,13 +267,26 @@ export default function AdminDashboard() {
         </Pressable>
       </View>
       {loading ? <Text className='py-4 text-muted'>Loading residents...</Text> : null}
+      {residentError ? <Text className='py-3 text-crimson'>{residentError}</Text> : null}
       {!loading && residents.length === 0 ? <Text className='py-4 text-muted'>No resident accounts yet.</Text> : null}
       {residents.map((resident) => (
         <View key={resident.id} className='mb-2 rounded-xl border border-line bg-card p-4'>
-          <Text className='font-semibold text-ink'>{resident.full_name || 'Resident'}</Text>
-          {resident.email ? <Text className='mt-1 text-sm text-muted'>{resident.email}</Text> : null}
+          <View className='flex-row items-center justify-between'>
+            <Text className='font-semibold text-ink'>{resident.full_name || 'Resident'}</Text>
+            <Pressable
+              accessibilityRole='button'
+              disabled={residentBusy === resident.id}
+              onPress={() => toggleResidentActive(resident)}
+            >
+              <Text className={`text-sm font-semibold ${resident.active ? 'text-crimson' : 'text-green-500'}`}>
+                {residentBusy === resident.id ? 'Saving...' : (resident.active ? 'Deactivate' : 'Reactivate')}
+              </Text>
+            </Pressable>
+          </View>
+          <Text className='mt-1 text-sm text-muted'>{resident.email ? resident.email : 'No email on file'}</Text>
           <Text className='mt-1 text-sm text-muted'>{resident.address || 'No address on file'}</Text>
-          {resident.contact ? <Text className='text-sm text-muted'>{resident.contact}</Text> : null}
+          <Text className='mt-1 text-sm text-muted'>{resident.contact || 'No contact on file'}</Text>
+          {resident.active ? <Text className='mt-1 text-xs text-muted'>Active</Text> : null}
         </View>
       ))}
 
@@ -252,6 +363,55 @@ export default function AdminDashboard() {
             <View className='flex-1'><Btn outline label='Decline' disabled={statusBusy !== null} onPress={() => updateAppointmentStatus(appointment, 'Declined')} /></View>
           </View>}
           {appointment.status === 'Confirmed' && <Btn outline label={statusBusy === appointment.id ? 'Updating...' : 'Mark completed'} disabled={statusBusy !== null} onPress={() => updateAppointmentStatus(appointment, 'Completed')} />}
+        </View>
+      ))}
+
+      <View className='mb-2 mt-8 flex-row items-center justify-between'>
+        <Text className='text-lg font-bold text-ink'>Court bookings</Text>
+        <Pressable onPress={loadCourtBookings} accessibilityRole='button'>
+          <Text className='text-sm font-semibold text-crimson'>Refresh</Text>
+        </Pressable>
+      </View>
+      {courtLoading ? <Text className='py-3 text-muted'>Loading court bookings...</Text> : null}
+      {courtError ? <Text className='py-3 text-crimson'>{courtError}</Text> : null}
+      {!courtLoading && !courtError && courtBookings.length === 0 ? <Text className='py-3 text-muted'>No court bookings.</Text> : null}
+      {courtBookings.map((b) => (
+        <View key={b.id} className='mb-3 rounded-2xl border border-line bg-card p-4'>
+          <Text className='font-semibold text-ink'>{b.residentName}</Text>
+          <Text className='text-sm text-muted'>{b.date} | {b.start_time} - {b.end_time} ({b.hours} hrs)</Text>
+          <Text className='text-sm text-muted'>Fee: P{b.fee}</Text>
+          <Text className={`mt-2 font-semibold ${b.status === 'Confirmed' ? 'text-green-500' : b.status === 'Declined' ? 'text-crimson' : 'text-royal'}`}>{b.status}</Text>
+          {b.status === 'Pending' && <View className='flex-row gap-2'>
+            <View className='flex-1'><Btn label={courtBusy === b.id ? 'Updating...' : 'Confirm'} disabled={courtBusy !== null} onPress={() => updateCourtStatus(b, 'Confirmed')} /></View>
+            <View className='flex-1'><Btn outline label='Decline' disabled={courtBusy !== null} onPress={() => updateCourtStatus(b, 'Declined')} /></View>
+          </View>}
+        </View>
+      ))}
+
+      <View className='mb-2 mt-8 flex-row items-center justify-between'>
+        <Text className='text-lg font-bold text-ink'>Schedule blockouts</Text>
+        <Pressable onPress={loadScheduleBlocks} accessibilityRole='button'>
+          <Text className='text-sm font-semibold text-crimson'>Refresh</Text>
+        </Pressable>
+      </View>
+      <View className='mb-6 rounded-2xl border border-line bg-card p-5'>
+        <Field label='Kind' value={blockForm.kind} onChangeText={(v) => setBlockForm({...blockForm, kind: v})} />
+        <Field label='Date (YYYY-MM-DD)' value={blockForm.date} onChangeText={(v) => setBlockForm({...blockForm, date: v})} />
+        {blockForm.kind === 'clinic' && <Field label='Nurse' value={blockForm.nurse} onChangeText={(v) => setBlockForm({...blockForm, nurse: v})} />}
+        <Field label='Reason' value={blockForm.reason} onChangeText={(v) => setBlockForm({...blockForm, reason: v})} />
+        {blocksError ? <Text className='mt-2 text-crimson'>{blocksError}</Text> : null}
+        <Btn label={blockBusy ? 'Saving...' : 'Add block'} onPress={addScheduleBlock} disabled={blockBusy} />
+      </View>
+      {!blocksLoading && scheduleBlocks.map((b) => (
+        <View key={b.id} className='mb-2 flex-row items-center justify-between rounded-xl border border-line bg-card p-4'>
+          <View>
+            <Text className='font-semibold text-ink'>{b.kind.toUpperCase()} | {b.date}</Text>
+            {b.nurse && <Text className='text-xs text-muted'>{b.nurse}</Text>}
+            <Text className='text-sm text-muted'>{b.reason}</Text>
+          </View>
+          <Pressable onPress={() => removeScheduleBlock(b.id)} disabled={blockBusy}>
+            <Text className='text-sm font-semibold text-crimson'>Remove</Text>
+          </Pressable>
         </View>
       ))}
     </Page>

@@ -137,23 +137,27 @@ function ClinicInformationPage({ onAvailability, onAppointments, onBack }) {
   );
 }
 
-function NurseAvailabilityPage({ dates, selectedDate, setSelectedDate, bookings, userId, loading, error, notice, onChoose, onBack, visibleMonth }) {
-  // Filter bookings to only those for the selected date (fixes bug 1)
-  const selectedDateObj = useMemo(() => selectedDate ? dateFromKey(selectedDate) : null, [selectedDate]);
-  const bookingsForSelectedDate = useMemo(() => {
-    if (!selectedDateObj) return [];
-    const dateKey = toDateKey(selectedDateObj);
-    return bookings.filter((booking) => {
-      const bookingDate = new Date(booking.date);
-      return dateKeyToString(bookingDate) === dateKey;
+function NurseAvailabilityPage({ selectedDate, setSelectedDate, bookings, userId, loading, error, notice, onChoose, onBack, visibleMonth, onMonthChange }) {
+  // Group the month's bookings by their date key (YYYY-MM-DD) so every calendar day is
+  // checked against its own bookings, not the selected day's. The raw string is used
+  // directly so no timezone conversion can shift a booking to another day.
+  const bookingsByDate = useMemo(() => {
+    const map = new Map();
+    (bookings || []).forEach((booking) => {
+      const key = String(booking.date || '').slice(0, 10);
+      if (!key) return;
+      const list = map.get(key);
+      if (list) list.push(booking);
+      else map.set(key, [booking]);
     });
-  }, [bookings, selectedDateObj]);
+    return map;
+  }, [bookings]);
 
-  // Check if a specific slot is blocked for a nurse
-  const isSlotBlocked = useCallback((nurse, time) => {
+  // Check if a specific slot on a given date is blocked for a nurse
+  const isSlotBlocked = useCallback((dateKey, nurse, time) => {
     const startTime = toSqlTime(time).slice(0, 5);
     const endTime = nextHour(time).slice(0, 5);
-    return bookingsForSelectedDate.some((booking) => {
+    return (bookingsByDate.get(dateKey) || []).some((booking) => {
       // Slot is blocked if:
       // 1. Booking is for this nurse AND the time overlaps
       // 2. Booking is for this user (their own booking blocks them)
@@ -163,22 +167,46 @@ function NurseAvailabilityPage({ dates, selectedDate, setSelectedDate, bookings,
       const blocksSlot = isStatusBlocking(booking.status);
       return (isForThisNurse || isOwnBooking) && blocksSlot && isOverlap(booking, startTime, endTime);
     });
-  }, [bookingsForSelectedDate, userId]);
+  }, [bookingsByDate, userId]);
 
   // Check if the date is fully booked (all nurses have all hours blocked)
   const isFullyBookedDate = useCallback((date) => {
+    const dateKey = toDateKey(date);
     return NURSES.every((nurse) =>
-      CLINIC_HOURS.every((time) => isSlotBlocked(nurse, time))
+      CLINIC_HOURS.every((time) => isSlotBlocked(dateKey, nurse, time))
     );
   }, [isSlotBlocked]);
+
+  // When the calendar shows another month, load that month's bookings and keep the
+  // selected date inside the visible month so the time slots below always describe
+  // a day whose bookings are loaded.
+  const handleMonthChange = useCallback((firstDayOfMonth) => {
+    onMonthChange?.(firstDayOfMonth);
+    if (!selectedDate) return;
+    const selected = dateFromKey(selectedDate);
+    if (selected.getFullYear() === firstDayOfMonth.getFullYear() && selected.getMonth() === firstDayOfMonth.getMonth()) return;
+    const year = firstDayOfMonth.getFullYear();
+    const month = firstDayOfMonth.getMonth();
+    const totalDays = new Date(year, month + 1, 0).getDate();
+    let fallback = null;
+    for (let day = 1; day <= totalDays; day += 1) {
+      const date = new Date(year, month, day);
+      if (date.getDay() === 0 || date.getDay() === 6) continue;
+      if (!fallback) fallback = date;
+      if (isPast(date) || isFullyBookedDate(date)) continue;
+      setSelectedDate(toDateKey(date));
+      return;
+    }
+    if (fallback) setSelectedDate(toDateKey(fallback));
+  }, [onMonthChange, selectedDate, isFullyBookedDate, setSelectedDate]);
 
   const availability = useMemo(() => NURSES.map((nurse) => ({
     nurse,
     slots: CLINIC_HOURS.map((time) => ({
       time,
-      booked: isSlotBlocked(nurse, time),
+      booked: isSlotBlocked(selectedDate, nurse, time),
     })),
-  })), [isSlotBlocked]);
+  })), [isSlotBlocked, selectedDate]);
 
   // Get clinic status for a given date
   const getStatus = useCallback((date) => {
@@ -239,9 +267,7 @@ function NurseAvailabilityPage({ dates, selectedDate, setSelectedDate, bookings,
         minDate={new Date()}
         getStatus={getStatus}
         legendCount={availableDayCount}
-        onMonthChange={(firstDayOfMonth) => {
-          // Month changed - parent should load new bookings
-        }}
+        onMonthChange={handleMonthChange}
       />
 
       <Text className='mb-4 text-sm font-semibold text-ink'>{formatDate(selectedDate)}</Text>
