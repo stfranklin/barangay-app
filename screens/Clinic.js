@@ -148,7 +148,7 @@ function ClinicInformationPage({ onAvailability, onAppointments, onBack }) {
   );
 }
 
-function NurseAvailabilityPage({ selectedDate, setSelectedDate, bookings, userId, loading, error, notice, onChoose, onBack, visibleMonth, onMonthChange }) {
+function NurseAvailabilityPage({ selectedDate, setSelectedDate, bookings, userId, loading, error, notice, onChoose, onBack, visibleMonth, onMonthChange, scheduleBlocks }) {
   // Group the month's bookings by their date key (YYYY-MM-DD) so every calendar day is
   // checked against its own bookings, not the selected day's. The raw string is used
   // directly so no timezone conversion can shift a booking to another day.
@@ -633,6 +633,7 @@ export default function ClinicFlow({ onBack, onAppointmentsUpdated }) {
       onBack={() => setPage('information')}
       visibleMonth={visibleMonth}
       onMonthChange={(firstDayOfMonth) => setVisibleMonth(firstDayOfMonth)}
+      scheduleBlocks={scheduleBlocks}
     />
   );
   if (page === 'booking') return <AppointmentBookingForm service={service} date={selectedDate} nurse={selectedNurse} time={selectedTime} profile={profile} onConfirm={confirmBooking} busy={busy} error={error} onBack={() => setPage('availability')} />;
