@@ -1,10 +1,16 @@
-import * as Calendar from 'expo-calendar';
+import { Platform } from 'react-native';
+import { requestCalendarPermissionsAsync, getCalendarsAsync, createEventAsync, EntityTypes } from 'expo-calendar';
 
 export async function addClinicToCalendar(appointment) {
-  const { status } = await Calendar.requestCalendarPermissionsAsync();
+  // Guard against web platform - expo-calendar is not supported on web
+  if (Platform.OS === 'web') {
+    return { error: 'Calendar integration is not available on web platform.' };
+  }
+
+  const { status } = await requestCalendarPermissionsAsync();
   if (status !== 'granted') return { error: 'Permission not granted.' };
 
-  const calendars = await Calendar.getCalendarsAsync(Calendar.EntityTypes.EVENT);
+  const calendars = await getCalendarsAsync(EntityTypes.EVENT);
   let defaultCalendar = calendars.find(c => c.isPrimary) || calendars[0];
 
   const eventDetails = {
@@ -15,7 +21,7 @@ export async function addClinicToCalendar(appointment) {
   };
 
   try {
-    await Calendar.createEventAsync(defaultCalendar.id, eventDetails);
+    await createEventAsync(defaultCalendar.id, eventDetails);
     return { success: true };
   } catch (error) {
     return { error: error.message };

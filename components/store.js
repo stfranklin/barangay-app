@@ -138,7 +138,7 @@ export function AppProvider({ children }) {
         time: b.startTime || b.time,
         start_time: b.startTime || b.time,
         end_time: b.endTime || b.time,
-        status: 'Confirmed',
+        status: 'Pending',
         rules_accepted: b.rulesAccepted === true,
       };
       const { data, error: insertError } = await supabase.from('bookings').insert(insert).select('ref').single();

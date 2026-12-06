@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback, useEffect } from 'react';
-import { View, Text, Pressable, ScrollView } from 'react-native';
+import { View, Text, Pressable, ScrollView, Platform } from 'react-native';
 import { Btn, Page } from '../components/ui';
 import { useApp } from '../components/store';
 import MonthCalendar from '../components/MonthCalendar';
@@ -210,6 +210,11 @@ export default function Schedule({ kind, onBack }) {
     }
   };
 
+  // Reset rules acceptance when date/time changes
+  useEffect(() => {
+    setRulesAccepted(false);
+  }, [selectedDate, time, endTime]);
+
   if (done)
     return (
       <Page title='Booking confirmed' onBack={onBack}>
@@ -234,11 +239,6 @@ export default function Schedule({ kind, onBack }) {
 
   const isSelectedDatePast = isPast(selectedDate, today);
   const bookingDisabled = isSelectedDatePast || (kind === 'court' ? !time || !endTime || !rulesAccepted : !time || closed);
-
-  // Reset rules acceptance when date/time changes
-  useEffect(() => {
-    setRulesAccepted(false);
-  }, [selectedDate, time, endTime]);
 
   return (
     <Page title={cfg.title} onBack={onBack}>
