@@ -31,12 +31,21 @@ export function AppProvider({ children }) {
   const userId = session?.user?.id;
 
   const loadRequests = useCallback(async () => {
-    if (!userId) { setRequests([]); return null; }
+    if (!userId) return [];
     const { data, error } = await supabase.from('requests').select('*').eq('user_id', userId).order('created_at', { ascending: false });
-    if (!error) setRequests((data || []).map(rowToRequest));
-    return error?.message || null;
+    if (error) throw new Error(error.message);
+    return (data || []).map(rowToRequest);
   }, [userId]);
-  useEffect(() => { loadRequests(); }, [loadRequests]);
+
+  useEffect(() => {
+    let mounted = true;
+    loadRequests().then((requests) => {
+      if (mounted) setRequests(requests);
+    }).catch(() => {
+      if (mounted) setRequests([]);
+    });
+    return () => { mounted = false; };
+  }, [loadRequests]);
 
   const addRequest = async (r) => {
     const { data, error } = await supabase.from('requests')

@@ -9,6 +9,7 @@ import Auth from './screens/Auth';
 import Verify from './screens/Verify';
 import Home from './screens/Home';
 import AdminDashboard from './screens/Admin';
+import Reports from './screens/Reports';
 import Documents from './screens/Documents';
 import Schedule from './screens/Schedule';
 import ClinicFlow, { AppointmentDetailsPage } from './screens/Clinic';
@@ -50,10 +51,10 @@ function Main() {
   const wide = width >= 900;
   const isAdmin = profile?.role === 'admin';
   const sidebar = isAdmin
-    ? [['dashboard', 'Admin dashboard', 'settings'], ...RESIDENT_MENU]
+    ? [['dashboard', 'Admin dashboard', 'settings'], ['reports', 'Analytics', 'document'], ...RESIDENT_MENU]
     : RESIDENT_MENU;
   const tabs = isAdmin
-    ? [['home', 'Home', 'home'], ['dashboard', 'Admin', 'settings'], ['profile', 'Profile', 'profile']]
+    ? [['home', 'Home', 'home'], ['dashboard', 'Admin', 'settings'], ['reports', 'Analytics', 'document'], ['profile', 'Profile', 'profile']]
     : RESIDENT_TABS;
   const unreadCount = notes.filter((note) => !note.read).length;
   const [tab, setTab] = useState(isAdmin ? 'dashboard' : 'home');
@@ -68,6 +69,7 @@ function Main() {
   else if (svc === 'clinic') body = <ClinicFlow key={svc} onBack={() => setSvc(null)} />;
   else if (svc) body = <Schedule key={svc} kind={svc} onBack={() => setSvc(null)} />;
   else if (tab === 'dashboard' && isAdmin) body = <AdminDashboard />;
+      else if (tab === 'reports' && isAdmin) body = <Reports />;
   else if (tab === 'home') body = (
     <Home
       wide={wide}

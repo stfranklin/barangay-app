@@ -4,7 +4,7 @@ import { Btn, Page } from '../components/ui';
 import { useAuth } from '../components/auth';
 import { clinicBookingError } from '../components/bookingErrors';
 import { supabase } from '../lib/supabase';
-import MonthCalendar from '../components/MonthCalendar';
+import { addClinicToCalendar } from '../components/calendar';
 
 const CLINIC_HOURS = ['8:00 AM', '9:00 AM', '10:00 AM', '11:00 AM', '12:00 PM', '1:00 PM', '2:00 PM', '3:00 PM'];
 const NURSES = ['Nurse Ana', 'Nurse Liza', 'Nurse Mae'];
@@ -328,7 +328,8 @@ function AppointmentConfirmationPage({ booking, onAppointments, onHome }) {
         <Text className='mt-3 text-sm text-muted'>Reference: CLN-{booking.id}</Text>
         <View className='mt-3 flex-row items-center gap-2'><Text className='text-sm text-muted'>Status</Text><Status value={booking.status} /></View>
       </View>
-      <Btn label='View my appointments' onPress={onAppointments} />
+      <Btn label='Add to Calendar' onPress={() => addClinicToCalendar(booking)} />
+      <Btn outline label='View my appointments' onPress={onAppointments} />
       <Btn outline label='Back to clinic services' onPress={onHome} />
     </Page>
   );
@@ -373,6 +374,7 @@ export function AppointmentDetailsPage({ appointment, onBack }) {
         </View>
         {appointment?.id ? <Text className='mt-3 text-xs text-muted'>Reference: {isClinic ? 'CLN-' : 'APT-'}{appointment.id}</Text> : null}
       </View>
+      {isClinic && appointment.status === 'Confirmed' && <Btn label='Add to Calendar' onPress={() => addClinicToCalendar(appointment)} />}
     </Page>
   );
 }
