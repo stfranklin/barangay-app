@@ -1,195 +1,162 @@
-import { useState, useMemo, useCallback, useEffect } from 'react';
-import { View, Text, Pressable, ScrollView } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { View, Text, Pressable } from 'react-native';
 
 /**
+ * Month grid calendar (Su-Sa), styled like a date picker.
  * Props:
- * - selectedDate: Date object of currently selected date
- * - onSelect: function(date) called when a date is selected
- * - onMonthChange: function(firstDayOfMonth) called on mount and when prev/next month is pressed
- * - minDate: Date object (optional) - minimum selectable date (past dates can be disabled)
- * - getStatus(date): function(date) returning 'available' | 'fully-booked' | 'closed' | null
- * - legendCount: number (optional) - count of available days for the "X open days this month" label
- *
- * For clinic: getStatus should return 'available', 'fully-booked', or 'closed'
- * For court: getStatus can return null (no markers shown)
+ * - selectedDate: Date or null
+ * - onSelect(date): called when an enabled day is pressed
+ * - onMonthChange(firstDayOfMonth): called once on mount and when the visible month changes
+ * - minDate: earliest selectable Date (defaults to today)
+ * - getStatus(date): 'available' | 'fully-booked' | 'closed' | null  (null = no marker)
+ * - legendCount: number of open days to show in the legend. Leave out (or null) to hide the legend.
+ * - availableLabel: legend text for available days (default 'Nurse Available', used by the clinic)
  */
-export default function MonthCalendar({ selectedDate, onSelect, onMonthChange, minDate, getStatus, legendCount }) {
-  const today = useMemo(() => {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    return d;
-  }, []);
+const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+const startOfDay = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
+const sameDay = (a, b) => !!a && !!b && a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
-  const [currentDate, setCurrentDate] = useState(() => {
-    const initialDate = selectedDate || today;
-    return new Date(initialDate.getFullYear(), initialDate.getMonth(), 1);
+function LegendItem({ dot, text }) {
+  return (
+    <View className='mr-4 flex-row items-center'>
+      <View className={`mr-1.5 h-2 w-2 rounded-full ${dot}`} />
+      <Text className='text-xs text-ink'>{text}</Text>
+    </View>
+  );
+}
+
+export default function MonthCalendar({ selectedDate, onSelect, onMonthChange, minDate, getStatus, legendCount, availableLabel = 'Nurse Available' }) {
+  const today = useMemo(() => startOfDay(new Date()), []);
+  const earliest = minDate ? startOfDay(minDate) : today;
+  const [view, setView] = useState(() => {
+    const start = selectedDate || today;
+    return new Date(start.getFullYear(), start.getMonth(), 1);
   });
 
-  // Notify parent of month changes (on mount and when navigating)
+  // Tell the parent which month is showing. The callback is kept in a ref, so a new function
+  // on every parent render does not retrigger this (no render loops).
+  const monthChangeRef = useRef(onMonthChange);
+  monthChangeRef.current = onMonthChange;
   useEffect(() => {
-    const firstDayOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1);
-    onMonthChange?.(firstDayOfMonth);
-  }, [onMonthChange, currentDate]);
+    monthChangeRef.current?.(new Date(view.getFullYear(), view.getMonth(), 1));
+  }, [view]);
 
-  // Month & Year details
-  const currentMonth = currentDate.getMonth();
-  const currentYear = currentDate.getFullYear();
-
-  // Generate days for the current month view
-  const daysInMonth = useMemo(() => {
-    const year = currentYear;
-    const month = currentMonth;
-    const totalDays = new Date(year, month + 1, 0).getDate();
-    const result = [];
-    for (let day = 1; day <= totalDays; day++) {
-      result.push(new Date(year, month, day));
+  const year = view.getFullYear();
+  const month = view.getMonth();
+  const firstWeekday = new Date(year, month, 1).getDay();
+  const weeks = useMemo(() => {
+    const rows = [];
+    for (let w = 0; w < 6; w += 1) {
+      rows.push(Array.from({ length: 7 }, (_, i) => new Date(year, month, 1 - firstWeekday + w * 7 + i)));
     }
-    return result;
-  }, [currentYear, currentMonth]);
+    return rows;
+  }, [year, month, firstWeekday]);
 
-  // Navigate to previous month
-  const prevMonth = useCallback(() => {
-    setCurrentDate((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1));
-  }, []);
+  const earliestMonth = new Date(earliest.getFullYear(), earliest.getMonth(), 1);
+  const canGoBack = view > earliestMonth;
+  const label = view.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const move = (step) => setView((v) => new Date(v.getFullYear(), v.getMonth() + step, 1));
 
-  // Navigate to next month
-  const nextMonth = useCallback(() => {
-    setCurrentDate((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1));
-  }, []);
+  const dayInfo = (date) => {
+    const inMonth = date.getMonth() === month;
+    const status = inMonth ? getStatus?.(date) : null;
+    const past = date < earliest;
+    const closed = status === 'closed';
+    const full = status === 'fully-booked';
+    return { inMonth, status, past, closed, full, disabled: !inMonth || past || closed || full };
+  };
 
-  // Check if a given date is in the past
-  const isPast = useCallback((d) => {
-    const checkDate = new Date(d);
-    checkDate.setHours(0, 0, 0, 0);
-    return checkDate < today;
-  }, [today]);
-
-  // Check if date is closed (weekend or explicitly closed)
-  const isClosed = useCallback((d) => {
-    const dayOfWeek = d.getDay();
-    return dayOfWeek === 0 || dayOfWeek === 6;
-  }, []);
-
-  const monthYearLabel = currentDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-
-  // Calculate availability status for each date in the month
-  const dateAvailability = useMemo(() => {
-    return daysInMonth.map((x) => {
-      const status = getStatus?.(x);
-      return status;
-    });
-  }, [daysInMonth, getStatus]);
+  const goToday = () => {
+    setView(new Date(today.getFullYear(), today.getMonth(), 1));
+    const status = getStatus?.(today);
+    if (today >= earliest && status !== 'closed' && status !== 'fully-booked') onSelect?.(today);
+  };
 
   return (
-    <View>
-      {/* Month Navigation Controls */}
+    <View className='mb-4 rounded-2xl border border-line bg-card p-4'>
       <View className='mb-3 flex-row items-center justify-between'>
-        <View>
-          <Text className='font-bold text-ink'>Choose a date</Text>
-          <Text className='mt-0.5 text-xs text-muted'>{monthYearLabel}</Text>
-        </View>
-        <View className='flex-row items-center gap-1'>
+        <Text className='text-base font-bold text-ink'>{label}</Text>
+        <View className='flex-row items-center'>
           <Pressable
             accessibilityRole='button'
-            accessibilityLabel='Previous Month'
-            onPress={prevMonth}
-            className='h-8 w-8 items-center justify-center rounded-xl bg-availableLight border border-line active:bg-card'
+            accessibilityLabel='Previous month'
+            accessibilityState={{ disabled: !canGoBack }}
+            disabled={!canGoBack}
+            onPress={() => move(-1)}
+            className='h-9 w-9 items-center justify-center rounded-lg active:bg-canvas'
           >
-            <Text className='text-base font-bold text-ink'>‹</Text>
+            <Text className={`text-xl ${canGoBack ? 'text-ink' : 'text-line'}`}>↑</Text>
           </Pressable>
           <Pressable
             accessibilityRole='button'
-            accessibilityLabel='Next Month'
-            onPress={nextMonth}
-            className='h-8 w-8 items-center justify-center rounded-xl bg-availableLight border border-line active:bg-card'
+            accessibilityLabel='Next month'
+            onPress={() => move(1)}
+            className='h-9 w-9 items-center justify-center rounded-lg active:bg-canvas'
           >
-            <Text className='text-base font-bold text-ink'>›</Text>
+            <Text className='text-xl text-ink'>↓</Text>
           </Pressable>
         </View>
       </View>
 
-      {/* Days Horizontal Carousel */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName='pb-1'>
-        {daysInMonth.map((x, i) => {
-          const selected = x.toDateString() === selectedDate?.toDateString();
-          const past = isPast(x);
-          const closed = isClosed(x);
-          const availability = dateAvailability?.[i];
-          const isAvailable = availability === 'available';
-          const isFullyBooked = availability === 'fully-booked';
+      <View className='mb-1 flex-row'>
+        {WEEKDAYS.map((w) => (
+          <View key={w} className='flex-1 items-center py-1'>
+            <Text className='text-xs font-semibold text-muted'>{w}</Text>
+          </View>
+        ))}
+      </View>
 
-          // Days are disabled if past, closed (weekend), or fully-booked
-          const disabled = past || closed || isFullyBooked;
-
-          // Base container class
-          let containerClass = 'mr-2 w-[66px] items-center rounded-2xl border px-2 py-3';
-          let textClass = 'text-xs font-medium';
-          let dayTextClass = 'my-1 text-xl font-bold';
-
-          if (disabled) {
-            // Use unavailableLight (availableLight is for available, unavailable for unavailable/disabled)
-            containerClass = 'mr-2 w-[66px] items-center rounded-2xl border px-2 py-3 bg-unavailableLight border-[#e8edf3] opacity-50';
-            textClass = 'text-xs font-medium text-unavailable';
-            dayTextClass = 'my-1 text-xl font-bold text-unavailable';
-          } else if (selected) {
-            containerClass = 'mr-2 w-[66px] items-center rounded-2xl border px-2 py-3 border-[#173b70] bg-[#173b70]';
-            textClass = 'text-xs font-medium text-blue-100';
-            dayTextClass = 'my-1 text-xl font-bold text-white';
-          } else if (isAvailable) {
-            containerClass = 'mr-2 w-[66px] items-center rounded-2xl border px-2 py-3 bg-availableLight border-[#e6f2e8]';
-            textClass = 'text-xs font-medium text-available';
-            dayTextClass = 'my-1 text-xl font-bold text-available';
-          }
-
-          // Determine label for disabled days
-          const disabledLabel = closed ? 'Closed' : (isFullyBooked ? 'Fully Booked' : null);
-
-          return (
-            <View key={x.toDateString()} className='relative'>
+      {weeks.map((row, r) => (
+        <View key={r} className='flex-row'>
+          {row.map((date) => {
+            const { inMonth, status, closed, full, disabled } = dayInfo(date);
+            const selected = inMonth && sameDay(date, selectedDate);
+            const isToday = sameDay(date, today);
+            const dot = status === 'available' ? 'bg-available' : full ? 'bg-unavailable' : 'bg-transparent';
+            const suffix = full ? ', fully booked' : closed ? ', closed' : '';
+            return (
               <Pressable
+                key={date.toDateString()}
                 accessibilityRole='button'
                 accessibilityState={{ selected, disabled }}
+                accessibilityLabel={date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) + suffix}
                 disabled={disabled}
-                accessibilityLabel={x.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
-                onPress={() => {
-                  if (disabled) return;
-                  onSelect?.(x);
-                }}
-                className={containerClass}
+                onPress={() => onSelect?.(date)}
+                className='flex-1 items-center py-0.5'
               >
-                <Text className={textClass}>{x.toLocaleDateString('en-US', { weekday: 'short' })}</Text>
-                <Text className={dayTextClass}>{x.getDate()}</Text>
-                <Text className={`text-[10px] ${selected ? 'text-blue-100' : 'text-muted'}`}>{x.toLocaleDateString('en-US', { month: 'short' })}</Text>
-                {disabledLabel && (
-                  <Text className='absolute -bottom-6 left-0 right-0 text-center text-[10px] font-medium text-unavailable'>{disabledLabel}</Text>
-                )}
+                <View className={`h-10 w-10 items-center justify-center rounded-lg ${selected ? 'bg-crimson' : isToday && inMonth ? 'border border-crimson' : ''}`}>
+                  <Text
+                    className={`text-base ${
+                      selected ? 'font-bold text-white'
+                      : !inMonth ? 'text-unavailable opacity-50'
+                      : disabled ? 'text-unavailable'
+                      : 'text-ink'
+                    } ${full ? 'line-through' : ''}`}
+                  >
+                    {date.getDate()}
+                  </Text>
+                </View>
+                <View className={`mt-0.5 h-1.5 w-1.5 rounded-full ${dot}`} />
               </Pressable>
-              {availability === 'available' && !selected && !disabled && (
-                <View className='absolute -top-1 -right-1 rounded-full bg-available px-1.5 py-0.5'>
-                  <Text className='text-[10px] font-bold text-white'>Nurse Available</Text>
-                </View>
-              )}
-              {availability === 'fully-booked' && !selected && !disabled && (
-                <View className='absolute -top-1 -right-1 rounded-full bg-unavailable px-1.5 py-0.5'>
-                  <Text className='text-[10px] font-bold text-white'>Fully Booked</Text>
-                </View>
-              )}
-            </View>
-          );
-        })}
-      </ScrollView>
+            );
+          })}
+        </View>
+      ))}
 
-      {/* Legend */}
-      {legendCount !== undefined && (
-        <View className='mt-3 rounded-lg bg-card p-3'>
-          <Text className='text-xs font-medium text-muted'>Availability Status</Text>
-          <View className='mt-2 flex-row items-center justify-between rounded-lg border border-line bg-white px-3 py-2'>
-            <View className='flex-row items-center gap-2'>
-              <View className='h-2 w-2 rounded-full bg-available' />
-              <Text className='text-sm text-ink'>Nurse Available</Text>
-            </View>
-            <Text className='text-xs text-muted'>{legendCount} open days this month</Text>
+      <View className='mt-2 flex-row justify-end'>
+        <Pressable accessibilityRole='button' accessibilityLabel='Go to today' onPress={goToday} className='px-1 py-1'>
+          <Text className='text-sm font-semibold text-crimson'>Today</Text>
+        </Pressable>
+      </View>
+
+      {typeof legendCount === 'number' && (
+        <View className='mt-3 rounded-xl border border-line bg-canvas p-3'>
+          <View className='flex-row flex-wrap items-center'>
+            <LegendItem dot='bg-available' text={availableLabel} />
+            <LegendItem dot='bg-unavailable' text='Fully booked' />
+            <LegendItem dot='bg-line' text='Closed' />
           </View>
+          <Text className='mt-2 text-xs text-muted'>{legendCount} open {legendCount === 1 ? 'day' : 'days'} this month</Text>
         </View>
       )}
     </View>
