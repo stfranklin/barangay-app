@@ -36,7 +36,13 @@ export function AppProvider({ children }) {
     if (!error) setRequests((data || []).map(rowToRequest));
     return error?.message || null;
   }, [userId]);
-  useEffect(() => { loadRequests(); }, [loadRequests]);
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) void loadRequests();
+    });
+    return () => { cancelled = true; };
+  }, [loadRequests]);
 
   const addRequest = async (r) => {
     const { data, error } = await supabase.from('requests')
