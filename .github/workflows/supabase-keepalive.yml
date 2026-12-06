@@ -1,0 +1,23 @@
+name: Supabase keep-alive
+
+on:
+  schedule:
+    - cron: '0 */8 * * *'   # every 8 hours, 3 times a day
+  workflow_dispatch:         # lets you run it by hand
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call the keep_alive function
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+        run: |
+          URL=$(printf '%s' "$SUPABASE_URL" | tr -d '[:space:]"')
+          KEY=$(printf '%s' "$SUPABASE_KEY" | tr -d '[:space:]"')
+          curl --fail --silent --show-error -X POST \
+            "$URL/rest/v1/rpc/keep_alive" \
+            -H "apikey: $KEY" \
+            -H "Content-Type: application/json" \
+            -d '{}'
