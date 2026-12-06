@@ -8,6 +8,18 @@ alter table public.profiles add column if not exists id_path text;
 alter table public.profiles add column if not exists proof_path text;
 alter table public.profiles add column if not exists id_address_matches boolean;
 alter table public.profiles add column if not exists reviewed_at timestamptz;
+-- Remove earlier duplicate-contact/email-check experiments, if they were applied.
+drop index if exists public.profiles_contact_digits_unique;
+drop function if exists public.check_registration_info(text, text);
+drop function if exists public.check_registration_email(text);
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.profiles
+     where id = auth.uid() and role = 'admin'
+  );
+$$;
+
 alter table public.profiles drop constraint if exists profile_status_check;
 alter table public.profiles add constraint profile_status_check check (status in ('pending','approved','rejected'));
 

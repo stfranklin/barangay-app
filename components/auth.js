@@ -94,7 +94,17 @@ export function AuthProvider({ children }) {
       password: fields.password,
       options: { data: { full_name: fields.name, address: fields.address, contact: fields.contact } },
     });
-    return { error: error?.message || null, needsConfirm: !error && !data.session };
+    if (error) {
+      let message = error.message;
+      if (/already (?:been )?registered|already exists|user_already_exists/i.test(message)) {
+        message = 'Email already exists. Sign in or use a different email address.';
+      }
+      return { error: message, needsConfirm: false };
+    }
+    if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      return { error: 'Email already exists. Sign in or use a different email address.', needsConfirm: false };
+    }
+    return { error: null, needsConfirm: !data.session };
   };
 
   // Uploads verification documents to the private bucket, then marks the account as waiting for review.
@@ -136,6 +146,9 @@ export function AuthProvider({ children }) {
       if (details?.error) message = details.error;
     } catch {
       // Keep the SDK error when the function response has no JSON body.
+    }
+    if (/already (?:been )?registered|already exists|user_already_exists|email_exists/i.test(message)) {
+      message = 'Email already exists. Use a different email address.';
     }
     return { error: message };
   };
