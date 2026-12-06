@@ -6,6 +6,7 @@ import { clinicBookingError } from '../components/bookingErrors';
 import { supabase } from '../lib/supabase';
 import { addClinicToCalendar } from '../components/calendar';
 import MonthCalendar from '../components/MonthCalendar';
+import { isTimeSlotPast } from '../components/timeUtils';
 
 const CLINIC_HOURS = ['8:00 AM', '9:00 AM', '10:00 AM', '11:00 AM', '12:00 PM', '1:00 PM', '2:00 PM', '3:00 PM'];
 const NURSES = ['Nurse Ana', 'Nurse Liza', 'Nurse Mae'];
@@ -209,6 +210,10 @@ function NurseAvailabilityPage({ selectedDate, setSelectedDate, bookings, userId
     })),
   })), [isSlotBlocked, selectedDate]);
 
+  // Check if a time slot is in the past for the selected date
+  const selectedDateObj = useMemo(() => dateFromKey(selectedDate), [selectedDate]);
+  const isSlotPast = useCallback((time) => isTimeSlotPast(selectedDateObj, time), [selectedDateObj]);
+
   // Get clinic status for a given date
   const getStatus = useCallback((date) => {
     // Check if past date - should not be selectable but we still show availability
@@ -279,16 +284,22 @@ function NurseAvailabilityPage({ selectedDate, setSelectedDate, bookings, userId
         <View key={nurse} className='mb-3 rounded-2xl border border-line bg-card p-4'>
           <Text className='mb-3 font-semibold text-ink'>{nurse}</Text>
           <View className='flex-row flex-wrap gap-2'>
-            {slots.map(({ time, booked }) => (
-              <Pressable
-                key={time}
-                disabled={loading || booked || Boolean(error)}
-                onPress={() => onChoose(nurse, time)}
-                className={`rounded-xl border px-3 py-2.5 ${booked || loading || error ? 'border-line bg-unavailableLight' : 'border-royal bg-royal'}`}
-              >
-                <Text className={`text-sm font-medium ${booked || loading || error ? 'text-muted' : 'text-white'}`}>{time}{booked ? ' · Booked' : ''}</Text>
-              </Pressable>
-            ))}
+            {slots.map(({ time, booked }) => {
+              const past = isSlotPast(time);
+              const disabled = loading || booked || past || Boolean(error);
+              return (
+                <Pressable
+                  key={time}
+                  disabled={disabled}
+                  onPress={() => onChoose(nurse, time)}
+                  className={`rounded-xl border px-3 py-2.5 ${disabled ? 'border-line bg-unavailableLight' : 'border-royal bg-royal'}`}
+                >
+                  <Text className={`text-sm font-medium ${disabled ? 'text-muted' : 'text-white'}`}>
+                    {time}{booked ? ' · Booked' : past ? ' · Past' : ''}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
         </View>
       ))}

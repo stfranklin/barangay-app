@@ -3,6 +3,7 @@ import { View, Text, Pressable, ScrollView } from 'react-native';
 import { Btn, Page } from '../components/ui';
 import { useApp } from '../components/store';
 import MonthCalendar from '../components/MonthCalendar';
+import { isTimeSlotPast, getPhilippineNow } from '../components/timeUtils';
 
 const SLOTS = ['8:00 AM', '9:00 AM', '10:00 AM', '1:00 PM', '2:00 PM', '3:00 PM'];
 const COURT_HOURS = Array.from({ length: 13 }, (_, i) => 8 * 60 + i * 60);
@@ -39,11 +40,13 @@ export default function Schedule({ kind, onBack }) {
   const { isTaken, addBooking } = useApp();
   const cfg = CFG[kind];
 
+  // Use Philippine time for all time comparisons
+  const philippineNow = getPhilippineNow();
   const today = useMemo(() => {
-    const d = new Date();
+    const d = new Date(philippineNow);
     d.setHours(0, 0, 0, 0);
     return d;
-  }, []);
+  }, [philippineNow]);
 
   const [currentDate, setCurrentDate] = useState(() => new Date(today));
   const [selectedDate, setSelectedDate] = useState(() => new Date(today));
@@ -57,6 +60,9 @@ export default function Schedule({ kind, onBack }) {
   const nurse = NURSES[selectedDate.getDay() % 3];
   const courtBusy = (start, end) => isTaken('court', dateKey, start, end);
 
+  // Check if a time slot is past for the selected date
+  const isSlotPast = (timeLabel) => isTimeSlotPast(selectedDate, timeLabel, philippineNow);
+
   // For court: no availability markers shown in calendar
   const getTimeStatus = useCallback((d) => {
     if (kind === 'court') return null;
@@ -66,12 +72,20 @@ export default function Schedule({ kind, onBack }) {
     return null; // Let the date button handling take care of availability display
   }, [kind]);
 
-  const courtStartOptions = COURT_HOURS.slice(0, -1).filter((start) =>
-    !courtBusy(formatTime(start), formatTime(start + 60))
-  );
+  // Filter court start options - remove booked AND past time slots
+  const courtStartOptions = COURT_HOURS.slice(0, -1).filter((start) => {
+    const label = formatTime(start);
+    return !courtBusy(label, formatTime(start + 60)) && !isSlotPast(label);
+  });
+
+  // Filter court end options - remove booked AND past time slots
   const courtEndOptions = time
-    ? COURT_HOURS.filter((end) => end > toMinutes(time) && !courtBusy(time, formatTime(end)))
+    ? COURT_HOURS.filter((end) => {
+        const label = formatTime(end);
+        return end > toMinutes(time) && !courtBusy(time, label) && !isSlotPast(label);
+      })
     : [];
+
   const courtHours = time && endTime ? (toMinutes(endTime) - toMinutes(time)) / 60 : 0;
   const courtBillableHours = time && endTime
     ? Math.max(0, toMinutes(endTime) - Math.max(toMinutes(time), COURT_ELECTRICITY_START)) / 60
@@ -158,7 +172,9 @@ export default function Schedule({ kind, onBack }) {
         </View>
         <View className='flex-row flex-wrap gap-2'>
           {(kind === 'court' ? courtStartOptions.map(formatTime) : SLOTS).map((t) => {
-            const off = closed || isSelectedDatePast || (kind === 'court' ? false : isTaken(kind, dateKey, t));
+            const past = isSlotPast(t);
+            const reserved = kind === 'court' ? false : isTaken(kind, dateKey, t);
+            const off = closed || isSelectedDatePast || past || reserved;
             const selected = t === time;
             return (
               <Pressable
@@ -170,7 +186,7 @@ export default function Schedule({ kind, onBack }) {
                 className={`rounded-xl border px-3 py-2.5 ${off ? 'border-[#e8edf3] bg-[#f1f3f6]' : selected ? 'border-[#173b70] bg-[#173b70]' : 'border-[#dce6f2] bg-[#f8fafd]'}`}
               >
                 <Text className={`text-sm font-medium ${off ? 'text-[#98a4b4]' : selected ? 'text-white' : 'text-[#314861]'}`}>
-                  {t}{off && !closed && !isSelectedDatePast ? ' · Reserved' : ''}
+                  {t}{reserved ? ' · Reserved' : past ? ' · Past' : ''}
                 </Text>
               </Pressable>
             );
@@ -186,15 +202,19 @@ export default function Schedule({ kind, onBack }) {
               {courtEndOptions.map((end) => {
                 const label = formatTime(end);
                 const selected = label === endTime;
+                const past = isSlotPast(label);
                 return (
                   <Pressable
                     key={end}
                     accessibilityRole='button'
-                    accessibilityState={{ selected }}
+                    accessibilityState={{ selected, disabled: past }}
+                    disabled={past}
                     onPress={() => setEndTime(label)}
-                    className={`rounded-xl border px-3 py-2.5 ${selected ? 'border-[#173b70] bg-[#173b70]' : 'border-[#dce6f2] bg-[#f8fafd]'}`}
+                    className={`rounded-xl border px-3 py-2.5 ${past ? 'border-[#e8edf3] bg-[#f1f3f6]' : selected ? 'border-[#173b70] bg-[#173b70]' : 'border-[#dce6f2] bg-[#f8fafd]'}`}
                   >
-                    <Text className={`text-sm font-medium ${selected ? 'text-white' : 'text-[#314861]'}`}>{label}</Text>
+                    <Text className={`text-sm font-medium ${past ? 'text-[#98a4b4]' : selected ? 'text-white' : 'text-[#314861]'}`}>
+                      {label}{past ? ' · Past' : ''}
+                    </Text>
                   </Pressable>
                 );
               })}
