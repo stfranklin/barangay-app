@@ -30,6 +30,12 @@ export default function AdminDashboard() {
   const [pendError, setPendError] = useState('');
   const [pendBusy, setPendBusy] = useState(null);
   const [reasons, setReasons] = useState({});
+  const [clinicDeclineReasons, setClinicDeclineReasons] = useState({});
+  const [courtDeclineReasons, setCourtDeclineReasons] = useState({});
+  const [clinicPaymentStatus, setClinicPaymentStatus] = useState({});
+  const [clinicOrNumber, setClinicOrNumber] = useState({});
+  const [courtPaymentStatus, setCourtPaymentStatus] = useState({});
+  const [courtOrNumber, setCourtOrNumber] = useState({});
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [residentError, setResidentError] = useState('');
@@ -62,7 +68,7 @@ export default function AdminDashboard() {
     setAppointmentsLoading(true);
     const { data, error: queryError } = await supabase
       .from('bookings')
-      .select('id,user_id,date,time,nurse,service,status')
+      .select('id,user_id,date,time,nurse,service,status,ref,declined_reason,approved_by,approved_at,modified_by,modified_at,payment_status,or_number,received_by,received_at')
       .eq('kind', 'clinic')
       .order('date', { ascending: true });
     if (queryError) {
@@ -85,7 +91,7 @@ export default function AdminDashboard() {
     setCourtLoading(true);
     const { data, error: queryError } = await supabase
       .from('bookings')
-      .select('id,user_id,date,time,start_time,end_time,hours,fee,status')
+      .select('id,user_id,date,time,start_time,end_time,hours,fee,status,ref,declined_reason,approved_by,approved_at,modified_by,modified_at,payment_status,or_number,received_by,received_at')
       .eq('kind', 'court')
       .order('date', { ascending: true });
     if (queryError) {
@@ -171,28 +177,70 @@ export default function AdminDashboard() {
     setResidentBusy(null);
   };
 
-  const updateAppointmentStatus = async (appointment, status) => {
+  const updateAppointmentStatus = async (appointment, status, declineReason = null) => {
     setStatusBusy(appointment.id);
     setAppointmentsError('');
+    const updateData = { status };
+    if (status === 'Declined' && declineReason) {
+      updateData.declined_reason = declineReason;
+    }
     const { error: updateError } = await supabase.from('bookings')
-      .update({ status })
+      .update(updateData)
       .eq('id', appointment.id)
       .eq('kind', 'clinic');
     if (updateError) setAppointmentsError(clinicBookingError(updateError, 'Could not update the appointment. Please try again.'));
     else await loadClinicAppointments();
     setStatusBusy(null);
+    setClinicDeclineReasons((r) => { const next = { ...r }; delete next[appointment.id]; return next; });
   };
 
-  const updateCourtStatus = async (booking, status) => {
+  const updateCourtStatus = async (booking, status, declineReason = null) => {
     setCourtBusy(booking.id);
     setCourtError('');
+    const updateData = { status };
+    if (status === 'Declined' && declineReason) {
+      updateData.declined_reason = declineReason;
+    }
     const { error: updateError } = await supabase.from('bookings')
-      .update({ status })
+      .update(updateData)
       .eq('id', booking.id)
       .eq('kind', 'court');
     if (updateError) setCourtError(updateError.message);
     else await loadCourtBookings();
     setCourtBusy(null);
+    setCourtDeclineReasons((r) => { const next = { ...r }; delete next[booking.id]; return next; });
+  };
+
+  const updateAppointmentPayment = async (appointment, paymentStatus, orNumber) => {
+    setStatusBusy(appointment.id);
+    setAppointmentsError('');
+    const updateData = { payment_status: paymentStatus };
+    if (orNumber) updateData.or_number = orNumber;
+    const { error: updateError } = await supabase.from('bookings')
+      .update(updateData)
+      .eq('id', appointment.id)
+      .eq('kind', 'clinic');
+    if (updateError) setAppointmentsError(clinicBookingError(updateError, 'Could not update payment. Please try again.'));
+    else await loadClinicAppointments();
+    setStatusBusy(null);
+    setClinicPaymentStatus((r) => { const next = { ...r }; delete next[appointment.id]; return next; });
+    setClinicOrNumber((r) => { const next = { ...r }; delete next[appointment.id]; return next; });
+  };
+
+  const updateCourtPayment = async (booking, paymentStatus, orNumber) => {
+    setCourtBusy(booking.id);
+    setCourtError('');
+    const updateData = { payment_status: paymentStatus };
+    if (orNumber) updateData.or_number = orNumber;
+    const { error: updateError } = await supabase.from('bookings')
+      .update(updateData)
+      .eq('id', booking.id)
+      .eq('kind', 'court');
+    if (updateError) setCourtError(updateError.message);
+    else await loadCourtBookings();
+    setCourtBusy(null);
+    setCourtPaymentStatus((r) => { const next = { ...r }; delete next[booking.id]; return next; });
+    setCourtOrNumber((r) => { const next = { ...r }; delete next[booking.id]; return next; });
   };
 
   const addScheduleBlock = async () => {
@@ -368,15 +416,52 @@ export default function AdminDashboard() {
       {clinicAppointments.map((appointment) => (
         <View key={appointment.id} className='mb-3 rounded-2xl border border-line bg-card p-4'>
           <Text className='font-semibold text-ink'>{appointment.service}</Text>
+          {appointment.ref && <Text className='mt-1 text-sm font-mono text-[#173b70]'>Ref: {appointment.ref}</Text>}
           <Text className='mt-1 text-sm text-muted'>{appointment.residentName}</Text>
           <Text className='text-sm text-muted'>{appointment.date} | {appointment.time}</Text>
           <Text className='text-sm text-muted'>{appointment.nurse}</Text>
           <Text className={`mt-2 font-semibold ${appointment.status === 'Confirmed' || appointment.status === 'Completed' ? 'text-green-500' : appointment.status === 'Declined' ? 'text-crimson' : 'text-royal'}`}>{appointment.status || 'Pending'}</Text>
-          {appointment.status === 'Pending' && <View className='flex-row gap-2'>
-            <View className='flex-1'><Btn label={statusBusy === appointment.id ? 'Updating...' : 'Confirm'} disabled={statusBusy !== null} onPress={() => updateAppointmentStatus(appointment, 'Confirmed')} /></View>
-            <View className='flex-1'><Btn outline label='Decline' disabled={statusBusy !== null} onPress={() => updateAppointmentStatus(appointment, 'Declined')} /></View>
-          </View>}
-          {appointment.status === 'Confirmed' && <Btn outline label={statusBusy === appointment.id ? 'Updating...' : 'Mark completed'} disabled={statusBusy !== null} onPress={() => updateAppointmentStatus(appointment, 'Completed')} />}
+          {appointment.declined_reason && <Text className='mt-1 text-sm text-crimson'>Declined: {appointment.declined_reason}</Text>}
+          {appointment.status === 'Pending' && (
+            <View className='mt-2'>
+              <Field
+                label='Decline reason (required)'
+                value={clinicDeclineReasons[appointment.id] || ''}
+                onChangeText={(v) => setClinicDeclineReasons((r) => ({ ...r, [appointment.id]: v }))}
+              />
+              <View className='flex-row gap-2'>
+                <View className='flex-1'><Btn label={statusBusy === appointment.id ? 'Updating...' : 'Confirm'} disabled={statusBusy !== null} onPress={() => updateAppointmentStatus(appointment, 'Confirmed')} /></View>
+                <View className='flex-1'><Btn outline label='Decline' disabled={statusBusy !== null} onPress={() => updateAppointmentStatus(appointment, 'Declined', clinicDeclineReasons[appointment.id])} /></View>
+              </View>
+            </View>
+          )}
+          {appointment.status === 'Confirmed' && (
+            <View className='mt-2'>
+              <Btn outline label={statusBusy === appointment.id ? 'Updating...' : 'Mark completed'} disabled={statusBusy !== null} onPress={() => updateAppointmentStatus(appointment, 'Completed')} />
+              <View className='mt-2'>
+                <Field label='Payment status' value={clinicPaymentStatus[appointment.id] || appointment.payment_status || 'unpaid'} onChangeText={(v) => setClinicPaymentStatus((r) => ({ ...r, [appointment.id]: v }))} />
+                <Field label='OR Number' value={clinicOrNumber[appointment.id] || appointment.or_number || ''} onChangeText={(v) => setClinicOrNumber((r) => ({ ...r, [appointment.id]: v }))} />
+                <View className='flex-row gap-2 mt-2'>
+                  <View className='flex-1'><Btn outline label={statusBusy === appointment.id ? 'Updating...' : 'Save Payment'} disabled={statusBusy !== null} onPress={() => updateAppointmentPayment(appointment, clinicPaymentStatus[appointment.id] || appointment.payment_status || 'unpaid', clinicOrNumber[appointment.id] || appointment.or_number || '')} /></View>
+                </View>
+              </View>
+            </View>
+          )}
+          {(appointment.payment_status && appointment.payment_status !== 'unpaid') && (
+            <View className='mt-2 pt-2 border-t border-line'>
+              <Text className='text-xs font-semibold text-muted'>Payment</Text>
+              <Text className='text-xs text-muted'>Status: {appointment.payment_status}</Text>
+              {appointment.or_number && <Text className='text-xs text-muted'>OR: {appointment.or_number}</Text>}
+              {appointment.received_by && <Text className='text-xs text-muted'>Received by: {appointment.received_by} at {appointment.received_at}</Text>}
+            </View>
+          )}
+          {(appointment.approved_by || appointment.modified_by) && (
+            <View className='mt-3 pt-3 border-t border-line'>
+              <Text className='text-xs font-semibold text-muted'>Audit Trail</Text>
+              {appointment.approved_by && <Text className='text-xs text-muted'>Approved by: {appointment.approved_by} at {appointment.approved_at}</Text>}
+              {appointment.modified_by && <Text className='text-xs text-muted'>Modified by: {appointment.modified_by} at {appointment.modified_at}</Text>}
+            </View>
+          )}
         </View>
       ))}
 
@@ -392,13 +477,51 @@ export default function AdminDashboard() {
       {courtBookings.map((b) => (
         <View key={b.id} className='mb-3 rounded-2xl border border-line bg-card p-4'>
           <Text className='font-semibold text-ink'>{b.residentName}</Text>
+          {b.ref && <Text className='mt-1 text-sm font-mono text-[#173b70]'>Ref: {b.ref}</Text>}
           <Text className='text-sm text-muted'>{b.date} | {b.start_time} - {b.end_time} ({b.hours} hrs)</Text>
           <Text className='text-sm text-muted'>Fee: P{b.fee}</Text>
           <Text className={`mt-2 font-semibold ${b.status === 'Confirmed' ? 'text-green-500' : b.status === 'Declined' ? 'text-crimson' : 'text-royal'}`}>{b.status}</Text>
-          {b.status === 'Pending' && <View className='flex-row gap-2'>
-            <View className='flex-1'><Btn label={courtBusy === b.id ? 'Updating...' : 'Confirm'} disabled={courtBusy !== null} onPress={() => updateCourtStatus(b, 'Confirmed')} /></View>
-            <View className='flex-1'><Btn outline label='Decline' disabled={courtBusy !== null} onPress={() => updateCourtStatus(b, 'Declined')} /></View>
-          </View>}
+          {b.declined_reason && <Text className='mt-1 text-sm text-crimson'>Declined: {b.declined_reason}</Text>}
+          {b.status === 'Pending' && (
+            <View className='mt-2'>
+              <Field
+                label='Decline reason (required)'
+                value={courtDeclineReasons[b.id] || ''}
+                onChangeText={(v) => setCourtDeclineReasons((r) => ({ ...r, [b.id]: v }))}
+              />
+              <View className='flex-row gap-2'>
+                <View className='flex-1'><Btn label={courtBusy === b.id ? 'Updating...' : 'Confirm'} disabled={courtBusy !== null} onPress={() => updateCourtStatus(b, 'Confirmed')} /></View>
+                <View className='flex-1'><Btn outline label='Decline' disabled={courtBusy !== null} onPress={() => updateCourtStatus(b, 'Declined', courtDeclineReasons[b.id])} /></View>
+              </View>
+            </View>
+          )}
+          {b.status === 'Confirmed' && (
+            <View className='mt-2'>
+              <Btn outline label={courtBusy === b.id ? 'Updating...' : 'Mark completed'} disabled={courtBusy !== null} onPress={() => updateCourtStatus(b, 'Completed')} />
+              <View className='mt-2'>
+                <Field label='Payment status' value={courtPaymentStatus[b.id] || b.payment_status || 'unpaid'} onChangeText={(v) => setCourtPaymentStatus((r) => ({ ...r, [b.id]: v }))} />
+                <Field label='OR Number' value={courtOrNumber[b.id] || b.or_number || ''} onChangeText={(v) => setCourtOrNumber((r) => ({ ...r, [b.id]: v }))} />
+                <View className='flex-row gap-2 mt-2'>
+                  <View className='flex-1'><Btn outline label={courtBusy === b.id ? 'Updating...' : 'Save Payment'} disabled={courtBusy !== null} onPress={() => updateCourtPayment(b, courtPaymentStatus[b.id] || b.payment_status || 'unpaid', courtOrNumber[b.id] || b.or_number || '')} /></View>
+                </View>
+              </View>
+            </View>
+          )}
+          {(b.payment_status && b.payment_status !== 'unpaid') && (
+            <View className='mt-2 pt-2 border-t border-line'>
+              <Text className='text-xs font-semibold text-muted'>Payment</Text>
+              <Text className='text-xs text-muted'>Status: {b.payment_status}</Text>
+              {b.or_number && <Text className='text-xs text-muted'>OR: {b.or_number}</Text>}
+              {b.received_by && <Text className='text-xs text-muted'>Received by: {b.received_by} at {b.received_at}</Text>}
+            </View>
+          )}
+          {(b.approved_by || b.modified_by) && (
+            <View className='mt-3 pt-3 border-t border-line'>
+              <Text className='text-xs font-semibold text-muted'>Audit Trail</Text>
+              {b.approved_by && <Text className='text-xs text-muted'>Approved by: {b.approved_by} at {b.approved_at}</Text>}
+              {b.modified_by && <Text className='text-xs text-muted'>Modified by: {b.modified_by} at {b.modified_at}</Text>}
+            </View>
+          )}
         </View>
       ))}
 

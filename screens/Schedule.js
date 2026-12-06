@@ -3,16 +3,15 @@ import { View, Text, Pressable, ScrollView } from 'react-native';
 import { Btn, Page } from '../components/ui';
 import { useApp } from '../components/store';
 import MonthCalendar from '../components/MonthCalendar';
-import { isTimeSlotPast, getPhilippineNow } from '../components/timeUtils';
+import { isTimeSlotPast, getPhilippineNow, dateToKey } from '../components/timeUtils';
+import { supabase } from '../lib/supabase';
+import { COURT_ELECTRICITY_RATE, COURT_OPEN_HOUR, COURT_CLOSE_HOUR, COURT_ELECTRICITY_START, MAX_SLOTS_PER_DAY, COURT_MAX_HOURS_PER_BOOKING, COURT_MAX_BOOKINGS_PER_RESIDENT_PER_DAY } from '../components/constants';
 
 const SLOTS = ['8:00 AM', '9:00 AM', '10:00 AM', '1:00 PM', '2:00 PM', '3:00 PM'];
-const COURT_HOURS = Array.from({ length: 13 }, (_, i) => 8 * 60 + i * 60);
-const COURT_RATE = 100;
-const COURT_ELECTRICITY_START = 18 * 60;
+const COURT_HOURS = Array.from({ length: 13 }, (_, i) => COURT_OPEN_HOUR * 60 + i * 60);
 const NURSES = ['Nurse Ana', 'Nurse Liza', 'Nurse Mae'];
-const MAX_SLOTS_PER_DAY = 6;
 const CFG = {
-  court: { title: 'Court Scheduling', note: 'Court rental is free before 6:00 PM. Electricity use after 6:00 PM is ₱100 per hour, paid at the Barangay Hall.' },
+  court: { title: 'Court Scheduling', note: 'Court rental is free before 6:00 PM. Electricity use after 6:00 PM is ₱' + COURT_ELECTRICITY_RATE + ' per hour, paid at the Barangay Hall.' },
   clinic: { title: 'Clinic Appointment', note: 'Clinic hours: Monday to Friday, 8:00 AM to 4:00 PM.' },
 };
 
@@ -36,6 +35,37 @@ const isPast = (d, today) => {
   return checkDate < today;
 };
 
+// Parse time label "8:00 AM" to "HH:MM" format for Supabase time comparison
+const timeLabelToSqlTime = (label) => {
+  const [clock, period] = label.split(' ');
+  let [hours, minutes] = clock.split(':').map(Number);
+  if (period === 'PM' && hours !== 12) hours += 12;
+  if (period === 'AM' && hours === 12) hours = 0;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:00`;
+};
+
+// Check if a time slot is blocked by schedule_blocks
+const isSlotBlockedByBlocks = (blocks, dateKey, startLabel, endLabel, kind, nurse = null) => {
+  if (!blocks || blocks.length === 0) return false;
+  const startSql = timeLabelToSqlTime(startLabel).slice(0, 5);
+  const endSql = timeLabelToSqlTime(endLabel).slice(0, 5);
+  return blocks.some((block) => {
+    if (block.kind !== kind) return false;
+    if (block.date !== dateKey) return false;
+    // Nurse-specific block (clinic only)
+    if (block.nurse && nurse && block.nurse !== nurse) return false;
+    // Full-day block
+    if (!block.start_time && !block.end_time) return true;
+    // Partial-day block: check overlap
+    const blockStart = block.start_time?.slice(0, 5);
+    const blockEnd = block.end_time?.slice(0, 5);
+    if (blockStart && blockEnd) {
+      return startSql < blockEnd && endSql > blockStart;
+    }
+    return false;
+  });
+};
+
 export default function Schedule({ kind, onBack }) {
   const { isTaken, addBooking } = useApp();
   const cfg = CFG[kind];
@@ -54,35 +84,104 @@ export default function Schedule({ kind, onBack }) {
   const [endTime, setEndTime] = useState(null);
   const [done, setDone] = useState(null);
   const [err, setErr] = useState('');
+  const [courtBusySlots, setCourtBusySlots] = useState(new Set());
+  const [scheduleBlocks, setScheduleBlocks] = useState([]);
+  const [visibleMonth, setVisibleMonth] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1));
 
-  const dateKey = selectedDate.toDateString();
+  const dateKey = dateToKey(selectedDate);
   const closed = kind === 'clinic' && (selectedDate.getDay() === 0 || selectedDate.getDay() === 6);
   const nurse = NURSES[selectedDate.getDay() % 3];
-  const courtBusy = (start, end) => isTaken('court', dateKey, start, end);
 
   // Check if a time slot is past for the selected date
   const isSlotPast = (timeLabel) => isTimeSlotPast(selectedDate, timeLabel, philippineNow);
 
-  // For court: no availability markers shown in calendar
-  const getTimeStatus = useCallback((d) => {
-    if (kind === 'court') return null;
-    const dayOfWeek = d.getDay();
-    // Weekend closure
-    if (dayOfWeek === 0 || dayOfWeek === 6) return 'closed';
-    return null; // Let the date button handling take care of availability display
-  }, [kind]);
+  // Load schedule blocks for the visible month
+  useEffect(() => {
+    if (!visibleMonth) return;
+    let active = true;
+    const year = visibleMonth.getFullYear();
+    const month = visibleMonth.getMonth();
+    const firstDay = new Date(year, month, 1);
+    const lastDay = new Date(year, month + 1, 0);
+    const firstDayStr = dateToKey(firstDay);
+    const lastDayStr = dateToKey(lastDay);
 
-  // Filter court start options - remove booked AND past time slots
+    supabase.from('schedule_blocks')
+      .select('id,kind,date,nurse,reason,start_time,end_time')
+      .eq('kind', kind)
+      .gte('date', firstDayStr)
+      .lte('date', lastDayStr)
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (!error) setScheduleBlocks(data || []);
+      });
+    return () => { active = false; };
+  }, [visibleMonth, kind]);
+
+  // Load court busy slots when selected date changes
+  useEffect(() => {
+    if (kind !== 'court') return;
+    const loadBusySlots = async () => {
+      const { data, error } = await supabase.rpc('get_busy_slots', {
+        p_kind: 'court',
+        p_date: dateKey,
+        p_start_time: '08:00',
+        p_end_time: '20:00',
+      });
+      if (!error && data) {
+        const busy = new Set();
+        data.forEach((slot) => {
+          busy.add(`${slot.start_time}-${slot.end_time}`);
+        });
+        setCourtBusySlots(busy);
+      }
+    };
+    loadBusySlots();
+  }, [dateKey, kind]);
+
+  // Check if a court slot is busy
+  const isCourtSlotBusy = (start, end) => courtBusySlots.has(`${start}-${end}`);
+
+  // Get status for calendar day (closed, fully-booked, available, or null)
+  const getTimeStatus = useCallback((d) => {
+    const dayOfWeek = d.getDay();
+    const dateKeyForDay = dateToKey(d);
+
+    // Weekend closure for clinic
+    if (kind === 'clinic' && (dayOfWeek === 0 || dayOfWeek === 6)) return 'closed';
+
+    // Check for full-day schedule block
+    const fullDayBlock = scheduleBlocks.find((b) =>
+      b.kind === kind &&
+      b.date === dateKeyForDay &&
+      !b.start_time &&
+      !b.end_time &&
+      (!b.nurse || (kind === 'clinic' && b.nurse === NURSES[dayOfWeek % 3]))
+    );
+    if (fullDayBlock) return 'closed';
+
+    // For clinic: check if all nurses are fully booked or blocked for this day
+    if (kind === 'clinic') {
+      const dayNurse = NURSES[dayOfWeek % 3];
+      // We'll rely on the time slot checking below; calendar shows available if any slot exists
+      // For now, return null to let time slots handle the display
+    }
+
+    return null;
+  }, [kind, scheduleBlocks]);
+
+  // Filter court start options - remove booked, blocked, AND past time slots
   const courtStartOptions = COURT_HOURS.slice(0, -1).filter((start) => {
     const label = formatTime(start);
-    return !courtBusy(label, formatTime(start + 60)) && !isSlotPast(label);
+    const endLabel = formatTime(start + 60);
+    return !isCourtSlotBusy(label, endLabel) && !isSlotPast(label) && !isSlotBlockedByBlocks(scheduleBlocks, dateKey, label, endLabel, 'court');
   });
 
-  // Filter court end options - remove booked AND past time slots
+  // Filter court end options - remove booked, blocked, AND past time slots
   const courtEndOptions = time
     ? COURT_HOURS.filter((end) => {
         const label = formatTime(end);
-        return end > toMinutes(time) && !courtBusy(time, label) && !isSlotPast(label);
+        return end > toMinutes(time) && !isCourtSlotBusy(time, label) && !isSlotPast(label) && !isSlotBlockedByBlocks(scheduleBlocks, dateKey, time, label, 'court');
       })
     : [];
 
@@ -90,18 +189,24 @@ export default function Schedule({ kind, onBack }) {
   const courtBillableHours = time && endTime
     ? Math.max(0, toMinutes(endTime) - Math.max(toMinutes(time), COURT_ELECTRICITY_START)) / 60
     : 0;
-  const courtFee = courtBillableHours * COURT_RATE;
+  const courtFee = Math.round(courtBillableHours) * COURT_ELECTRICITY_RATE;
 
-  const confirm = () => {
+  // Rules & safety acknowledgment state (court bookings only)
+  const [rulesAccepted, setRulesAccepted] = useState(false);
+
+  const confirm = async () => {
     const booking = kind === 'court'
-      ? { kind, title: cfg.title, date: dateKey, time, startTime: time, endTime, hours: courtHours, fee: courtFee }
+      ? { kind, title: cfg.title, date: dateKey, time, startTime: time, endTime, hours: courtHours, fee: courtFee, rulesAccepted: true }
       : { kind, title: cfg.title, date: dateKey, time, nurse };
-    const ok = addBooking(booking);
-    if (ok) setDone({ date: dateKey, time, endTime, fee: courtFee, hours: courtHours, billableHours: courtBillableHours });
-    else {
-      setErr('That time was just reserved. Please pick another.');
-      setTime(null);
-      setEndTime(null);
+    const result = await addBooking(booking);
+    if (result && !result.error) {
+      setDone({ date: dateKey, time, endTime, fee: courtFee, hours: courtHours, billableHours: courtBillableHours, ref: result.ref });
+    } else {
+      setErr(result?.error || 'That time was just reserved. Please pick another.');
+      if (!result?.error) {
+        setTime(null);
+        setEndTime(null);
+      }
     }
   };
 
@@ -117,6 +222,7 @@ export default function Schedule({ kind, onBack }) {
           <View className='mt-4 rounded-2xl bg-[#f3f7fc] p-4'>
             <Text className='text-sm font-semibold text-[#173b70]'>{done.date}</Text>
             <Text className='mt-1 text-sm text-muted'>{done.time}{kind === 'court' ? ` – ${done.endTime}` : ''}</Text>
+            {done.ref && <Text className='mt-2 text-sm font-mono text-[#173b70]'>Reference: {done.ref}</Text>}
           </View>
           {kind === 'court' && <Text className='mt-4 font-semibold text-ink'>{done.hours} total hour{done.hours === 1 ? '' : 's'} · {done.billableHours} electricity hour{done.billableHours === 1 ? '' : 's'} · ₱{done.fee}</Text>}
           {kind === 'clinic' && <Text className='mt-4 text-muted'>{nurse} will attend to you.</Text>}
@@ -127,7 +233,12 @@ export default function Schedule({ kind, onBack }) {
     );
 
   const isSelectedDatePast = isPast(selectedDate, today);
-  const bookingDisabled = isSelectedDatePast || (kind === 'court' ? !time || !endTime : !time || closed);
+  const bookingDisabled = isSelectedDatePast || (kind === 'court' ? !time || !endTime || !rulesAccepted : !time || closed);
+
+  // Reset rules acceptance when date/time changes
+  useEffect(() => {
+    setRulesAccepted(false);
+  }, [selectedDate, time, endTime]);
 
   return (
     <Page title={cfg.title} onBack={onBack}>
@@ -174,7 +285,8 @@ export default function Schedule({ kind, onBack }) {
           {(kind === 'court' ? courtStartOptions.map(formatTime) : SLOTS).map((t) => {
             const past = isSlotPast(t);
             const reserved = kind === 'court' ? false : isTaken(kind, dateKey, t);
-            const off = closed || isSelectedDatePast || past || reserved;
+            const blocked = isSlotBlockedByBlocks(scheduleBlocks, dateKey, t, formatTime(toMinutes(t) + 60), 'clinic', nurse);
+            const off = closed || isSelectedDatePast || past || reserved || blocked;
             const selected = t === time;
             return (
               <Pressable
@@ -186,7 +298,7 @@ export default function Schedule({ kind, onBack }) {
                 className={`rounded-xl border px-3 py-2.5 ${off ? 'border-[#e8edf3] bg-[#f1f3f6]' : selected ? 'border-[#173b70] bg-[#173b70]' : 'border-[#dce6f2] bg-[#f8fafd]'}`}
               >
                 <Text className={`text-sm font-medium ${off ? 'text-[#98a4b4]' : selected ? 'text-white' : 'text-[#314861]'}`}>
-                  {t}{reserved ? ' · Reserved' : past ? ' · Past' : ''}
+                  {t}{reserved ? ' · Reserved' : past ? ' · Past' : blocked ? ' · Blocked' : ''}
                 </Text>
               </Pressable>
             );
@@ -235,6 +347,41 @@ export default function Schedule({ kind, onBack }) {
             </Text>
           </View>
           <Text className='text-xl font-bold text-[#173b70]'>₱{courtFee}</Text>
+        </View>
+      )}
+
+      {/* Court Rules & Safety Acknowledgment */}
+      {kind === 'court' && endTime && (
+        <View className='mt-4 rounded-2xl border border-[#ffd6a5] bg-[#fff8ed] p-4'>
+          <Text className='font-semibold text-[#a36b00]'>Court Rules & Safety Acknowledgment</Text>
+          <Text className='mt-2 text-xs text-[#7c5c1a] leading-5'>
+            By checking this box, I acknowledge and agree to the following:
+          </Text>
+          <View className='mt-2 space-y-1'>
+            <Text className='text-xs text-[#7c5c1a]'>- Permitted activities: basketball, volleyball, badminton, and other non-contact sports only</Text>
+            <Text className='text-xs text-[#7c5c1a]'>- Proper footwear (rubber shoes) required - no slippers, heels, or cleats on the court</Text>
+            <Text className='text-xs text-[#7c5c1a]'>- No food, drinks (except water), smoking, or vaping on the court premises</Text>
+            <Text className='text-xs text-[#7c5c1a]'>- Report any damage to facilities/equipment immediately to Barangay staff</Text>
+            <Text className='text-xs text-[#7c5c1a]'>- Strict end-time compliance: vacate the court by your reserved end time; overtime charges apply</Text>
+            <Text className='text-xs text-[#7c5c1a]'>- Maximum capacity: 20 players per booking for safety</Text>
+          </View>
+          <Pressable
+            className='mt-3 flex-row items-center gap-2'
+            onPress={() => setRulesAccepted(!rulesAccepted)}
+            accessibilityRole='checkbox'
+            accessibilityState={{ checked: rulesAccepted }}
+          >
+            <View
+              className={`h-5 w-5 rounded border-2 items-center justify-center ${
+                rulesAccepted ? 'bg-[#173b70] border-[#173b70]' : 'border-[#c4b8a8]'
+              }`}
+            >
+              {rulesAccepted && <Text className='text-white text-xs font-bold'>✓</Text>}
+            </View>
+            <Text className='text-sm text-ink'>
+              I have read, understood, and agree to the court rules and safety guidelines
+            </Text>
+          </Pressable>
         </View>
       )}
 

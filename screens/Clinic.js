@@ -6,7 +6,7 @@ import { clinicBookingError } from '../components/bookingErrors';
 import { supabase } from '../lib/supabase';
 import { addClinicToCalendar } from '../components/calendar';
 import MonthCalendar from '../components/MonthCalendar';
-import { isTimeSlotPast } from '../components/timeUtils';
+import { isTimeSlotPast, dateToKey, isToday, getPhilippineNow } from '../components/timeUtils';
 
 const CLINIC_HOURS = ['8:00 AM', '9:00 AM', '10:00 AM', '11:00 AM', '12:00 PM', '1:00 PM', '2:00 PM', '3:00 PM'];
 const NURSES = ['Nurse Ana', 'Nurse Liza', 'Nurse Mae'];
@@ -19,12 +19,6 @@ const SERVICES = [
   { id: 'maternal-child', name: 'Maternal and child health', description: 'Ask about maternal or child health services.' },
 ];
 
-const toDateKey = (date) => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
 const dateFromKey = (key) => new Date(`${key}T12:00:00`);
 const formatDate = (key) => dateFromKey(key).toLocaleDateString('en-PH', {
   weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
@@ -49,7 +43,7 @@ const clinicDates = () => {
   date.setHours(12, 0, 0, 0);
   date.setDate(date.getDate() + 1);
   while (result.length < 14) {
-    if (date.getDay() !== 0 && date.getDay() !== 6) result.push(toDateKey(date));
+    if (date.getDay() !== 0 && date.getDay() !== 6) result.push(dateToKey(date));
     date.setDate(date.getDate() + 1);
   }
   return result;
@@ -65,20 +59,13 @@ const isOverlap = (booking, start, end) => {
 const BLOCKING_STATUSES = new Set(['Confirmed', 'Declined', 'Completed']);
 const isStatusBlocking = (status) => BLOCKING_STATUSES.has(status);
 
-// Format date as YYYY-MM-DD string (not using toISOString for date comparisons)
-const dateKeyToString = (date) => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
 
-// Check if a date is in the past
-const isPast = (d) => {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+// Check if a date is in the past (PST-aware)
+const isPast = (d, philippineNow = getPhilippineNow()) => {
   const checkDate = new Date(d);
   checkDate.setHours(0, 0, 0, 0);
+  const today = new Date(philippineNow);
+  today.setHours(0, 0, 0, 0);
   return checkDate < today;
 };
 
@@ -91,6 +78,28 @@ const getMonthBounds = (date) => {
   firstDay.setHours(0, 0, 0, 0);
   lastDay.setHours(23, 59, 59, 999);
   return { firstDay, lastDay };
+};
+
+// Check if a time slot is blocked by schedule_blocks
+const isSlotBlockedByBlocks = (blocks, dateKey, startLabel, endLabel, kind, nurse = null) => {
+  if (!blocks || blocks.length === 0) return false;
+  const startSql = toSqlTime(startLabel).slice(0, 5);
+  const endSql = toSqlTime(endLabel).slice(0, 5);
+  return blocks.some((block) => {
+    if (block.kind !== kind) return false;
+    if (block.date !== dateKey) return false;
+    // Nurse-specific block (clinic only)
+    if (block.nurse && nurse && block.nurse !== nurse) return false;
+    // Full-day block
+    if (!block.start_time && !block.end_time) return true;
+    // Partial-day block: check overlap
+    const blockStart = block.start_time?.slice(0, 5);
+    const blockEnd = block.end_time?.slice(0, 5);
+    if (blockStart && blockEnd) {
+      return startSql < blockEnd && endSql > blockStart;
+    }
+    return false;
+  });
 };
 
 const Status = ({ value }) => {
@@ -159,6 +168,12 @@ function NurseAvailabilityPage({ selectedDate, setSelectedDate, bookings, userId
   const isSlotBlocked = useCallback((dateKey, nurse, time) => {
     const startTime = toSqlTime(time).slice(0, 5);
     const endTime = nextHour(time).slice(0, 5);
+
+    // Check schedule blocks first
+    if (isSlotBlockedByBlocks(scheduleBlocks, dateKey, time, nextHour(time).slice(0, 5), 'clinic', nurse)) {
+      return true;
+    }
+
     return (bookingsByDate.get(dateKey) || []).some((booking) => {
       // Slot is blocked if:
       // 1. Booking is for this nurse AND the time overlaps
@@ -169,11 +184,11 @@ function NurseAvailabilityPage({ selectedDate, setSelectedDate, bookings, userId
       const blocksSlot = isStatusBlocking(booking.status);
       return (isForThisNurse || isOwnBooking) && blocksSlot && isOverlap(booking, startTime, endTime);
     });
-  }, [bookingsByDate, userId]);
+  }, [bookingsByDate, userId, scheduleBlocks]);
 
   // Check if the date is fully booked (all nurses have all hours blocked)
   const isFullyBookedDate = useCallback((date) => {
-    const dateKey = toDateKey(date);
+    const dateKey = dateToKey(date);
     return NURSES.every((nurse) =>
       CLINIC_HOURS.every((time) => isSlotBlocked(dateKey, nurse, time))
     );
@@ -196,10 +211,10 @@ function NurseAvailabilityPage({ selectedDate, setSelectedDate, bookings, userId
       if (date.getDay() === 0 || date.getDay() === 6) continue;
       if (!fallback) fallback = date;
       if (isPast(date) || isFullyBookedDate(date)) continue;
-      setSelectedDate(toDateKey(date));
+      setSelectedDate(dateToKey(date));
       return;
     }
-    if (fallback) setSelectedDate(toDateKey(fallback));
+    if (fallback) setSelectedDate(dateToKey(fallback));
   }, [onMonthChange, selectedDate, isFullyBookedDate, setSelectedDate]);
 
   const availability = useMemo(() => NURSES.map((nurse) => ({
@@ -227,6 +242,18 @@ function NurseAvailabilityPage({ selectedDate, setSelectedDate, bookings, userId
       return 'closed';
     }
 
+    // Check for full-day schedule block for the nurse on duty that day
+    const dateKey = dateToKey(date);
+    const dayNurse = NURSES[dayOfWeek % 3];
+    const fullDayBlock = scheduleBlocks.find((b) =>
+      b.kind === 'clinic' &&
+      b.date === dateKey &&
+      !b.start_time &&
+      !b.end_time &&
+      (b.nurse === null || b.nurse === dayNurse)
+    );
+    if (fullDayBlock) return 'closed';
+
     // Check if fully booked
     if (isFullyBookedDate(date)) {
       return 'fully-booked';
@@ -234,7 +261,7 @@ function NurseAvailabilityPage({ selectedDate, setSelectedDate, bookings, userId
 
     // Otherwise available
     return 'available';
-  }, [isFullyBookedDate]);
+  }, [isFullyBookedDate, scheduleBlocks]);
 
   // Compute available day count from ALL days in the visible month (fixes bug 3)
   const availableDayCount = useMemo(() => {
@@ -269,7 +296,7 @@ function NurseAvailabilityPage({ selectedDate, setSelectedDate, bookings, userId
       {/* Month Calendar with availability markers */}
       <MonthCalendar
         selectedDate={selectedDate ? dateFromKey(selectedDate) : null}
-        onSelect={(d) => setSelectedDate(toDateKey(d))}
+        onSelect={(d) => setSelectedDate(dateToKey(d))}
         minDate={new Date()}
         getStatus={getStatus}
         legendCount={availableDayCount}
@@ -286,7 +313,8 @@ function NurseAvailabilityPage({ selectedDate, setSelectedDate, bookings, userId
           <View className='flex-row flex-wrap gap-2'>
             {slots.map(({ time, booked }) => {
               const past = isSlotPast(time);
-              const disabled = loading || booked || past || Boolean(error);
+              const blocked = isSlotBlockedByBlocks(scheduleBlocks, selectedDate, time, nextHour(time).slice(0, 5), 'clinic', nurse);
+              const disabled = loading || booked || past || blocked || Boolean(error);
               return (
                 <Pressable
                   key={time}
@@ -295,7 +323,7 @@ function NurseAvailabilityPage({ selectedDate, setSelectedDate, bookings, userId
                   className={`rounded-xl border px-3 py-2.5 ${disabled ? 'border-line bg-unavailableLight' : 'border-royal bg-royal'}`}
                 >
                   <Text className={`text-sm font-medium ${disabled ? 'text-muted' : 'text-white'}`}>
-                    {time}{booked ? ' · Booked' : past ? ' · Past' : ''}
+                    {time}{booked ? ' · Booked' : past ? ' · Past' : blocked ? ' · Blocked' : ''}
                   </Text>
                 </Pressable>
               );
@@ -407,6 +435,7 @@ export default function ClinicFlow({ onBack, onAppointmentsUpdated }) {
   const [availabilityNotice, setAvailabilityNotice] = useState('');
   const [booking, setBooking] = useState(null);
   const [monthlyBookings, setMonthlyBookings] = useState([]);
+  const [scheduleBlocks, setScheduleBlocks] = useState([]);
 
   // Track the currently visible month for data loading (bug 2 fix)
   const [visibleMonth, setVisibleMonth] = useState(() => {
@@ -418,7 +447,7 @@ export default function ClinicFlow({ onBack, onAppointmentsUpdated }) {
   useEffect(() => {
     if (!selectedDate) {
       const initialDates = clinicDates();
-      setSelectedDate(initialDates[0] || toDateKey(new Date()));
+      setSelectedDate(initialDates[0] || dateToKey(new Date()));
     }
   }, []);
 
@@ -437,8 +466,8 @@ export default function ClinicFlow({ onBack, onAppointmentsUpdated }) {
     const lastDay = new Date(year, month + 1, 0);
 
     // Build date strings as YYYY-MM-DD (bug 2 fix: don't use toISOString)
-    const firstDayStr = dateKeyToString(firstDay);
-    const lastDayStr = dateKeyToString(lastDay);
+    const firstDayStr = dateToKey(firstDay);
+    const lastDayStr = dateToKey(lastDay);
 
     supabase.from('bookings')
       .select('id,user_id,date,time,nurse,service,start_time,end_time,status')
@@ -489,7 +518,30 @@ export default function ClinicFlow({ onBack, onAppointmentsUpdated }) {
     return () => { active = false; };
   }, [page, selectedDate]);
 
-  // Load user's appointments
+  // Load schedule blocks for the visible month
+  useEffect(() => {
+    if (!visibleMonth) return;
+    let active = true;
+    const year = visibleMonth.getFullYear();
+    const month = visibleMonth.getMonth();
+    const firstDay = new Date(year, month, 1);
+    const lastDay = new Date(year, month + 1, 0);
+    const firstDayStr = dateToKey(firstDay);
+    const lastDayStr = dateToKey(lastDay);
+
+    supabase.from('schedule_blocks')
+      .select('id,kind,date,nurse,reason,start_time,end_time')
+      .eq('kind', 'clinic')
+      .gte('date', firstDayStr)
+      .lte('date', lastDayStr)
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (!error) setScheduleBlocks(data || []);
+      });
+    return () => { active = false; };
+  }, [visibleMonth]);
+
+// Load user's appointments
   useEffect(() => {
     if (page !== 'appointments' || !session?.user?.id) return undefined;
     let active = true;

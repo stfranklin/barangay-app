@@ -12,6 +12,43 @@ export function getPhilippineNow() {
 }
 
 /**
+ * Get the current date in PST as a YYYY-MM-DD string.
+ * This is the canonical date key format used throughout the app.
+ */
+export function getPhilippineDateKey() {
+  const pstNow = getPhilippineNow();
+  const year = pstNow.getFullYear();
+  const month = String(pstNow.getMonth() + 1).padStart(2, '0');
+  const day = String(pstNow.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Convert a Date object to a YYYY-MM-DD string in PST.
+ * This ensures consistent date keys regardless of user's local timezone.
+ * @param {Date} date - The date to convert
+ * @returns {string} Date key in YYYY-MM-DD format
+ */
+export function dateToKey(date) {
+  // Create a new Date adjusted to PST to avoid timezone shifts
+  const pstDate = new Date(date.getTime() + 8 * 3600000 + date.getTimezoneOffset() * 60000);
+  const year = pstDate.getFullYear();
+  const month = String(pstDate.getMonth() + 1).padStart(2, '0');
+  const day = String(pstDate.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Parse a YYYY-MM-DD date key back to a Date object at noon PST
+ * (to avoid timezone edge cases at midnight).
+ * @param {string} key - Date key in YYYY-MM-DD format
+ * @returns {Date} Date object at 12:00 PM PST
+ */
+export function keyToDate(key) {
+  return new Date(`${key}T12:00:00+08:00`);
+}
+
+/**
  * Parse a time label like "8:00 AM" to minutes since midnight.
  */
 export function timeLabelToMinutes(label) {
