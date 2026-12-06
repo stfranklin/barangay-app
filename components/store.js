@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import { supabase } from '../lib/supabase';
 import { useAuth } from './auth';
 import { getPhilippineNow } from './timeUtils';
+import { COURT_ELECTRICITY_RATE } from './constants';
 
 export const STATUSES = ['Pending', 'Under Review', 'Approved', 'Ready for Claiming', 'Completed'];
 export const REJECTED = 5; // status 0-4 follow STATUSES, 5 = Rejected
@@ -131,6 +132,12 @@ export function AppProvider({ children }) {
 
     // Persist court bookings to Supabase
     if (b.kind === 'court' && userId) {
+      const startMin = toMinutes(b.startTime || b.time);
+      const endMin = toMinutes(b.endTime || b.time);
+      const hours = (endMin - startMin) / 60;
+      const billableMin = Math.max(0, endMin - Math.max(startMin, 18 * 60));
+      const fee = Math.round(billableMin / 60) * COURT_ELECTRICITY_RATE;
+
       const insert = {
         user_id: userId,
         kind: 'court',
@@ -138,13 +145,16 @@ export function AppProvider({ children }) {
         time: b.startTime || b.time,
         start_time: b.startTime || b.time,
         end_time: b.endTime || b.time,
+        hours: hours,
+        fee: fee,
         status: 'Pending',
         rules_accepted: b.rulesAccepted === true,
       };
       const { data, error: insertError } = await supabase.from('bookings').insert(insert).select('ref').single();
       if (insertError) {
         console.error('Failed to persist court booking:', insertError.message);
-        // Don't fail the booking - still add locally and show notification
+        // Surface the error to the caller so UI can display it
+        return { error: insertError.message };
       } else if (data?.ref) {
         newBooking.ref = data.ref;
       }
