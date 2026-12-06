@@ -14,10 +14,10 @@ export function Btn({ label, onPress, disabled, outline }) {
   );
 }
 
-export function Field({ label, value, onChangeText, placeholder, keyboardType, secure }) {
+export function Field({ label, value, onChangeText, placeholder, keyboardType, secure, containerClassName = '', labelClassName = 'text-sm', labelNumberOfLines = 1 }) {
   return (
-    <View className='mb-3'>
-      <Text className='mb-1 text-sm text-muted'>{label}</Text>
+    <View className={`mb-3 ${containerClassName}`}>
+      <Text className={`mb-1 ${labelClassName} text-muted`} numberOfLines={labelNumberOfLines}>{label}</Text>
       <TextInput
         value={value}
         onChangeText={onChangeText}
@@ -25,8 +25,10 @@ export function Field({ label, value, onChangeText, placeholder, keyboardType, s
         placeholderTextColor='#6B7280'
         keyboardType={keyboardType}
         secureTextEntry={secure}
+        multiline={false}
+        numberOfLines={1}
         autoCapitalize='none'
-        className='rounded-xl border border-line bg-card px-3 py-3 text-ink'
+        className='min-w-0 rounded-xl border border-line bg-card px-3 py-3 text-ink'
       />
     </View>
   );

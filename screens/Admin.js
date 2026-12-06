@@ -5,10 +5,11 @@ import { useAuth } from '../components/auth';
 import { clinicBookingError } from '../components/bookingErrors';
 import { supabase } from '../lib/supabase';
 import { REJECTED, rowToRequest, statusLabel } from '../components/store';
+import { capitalizeName, formatResidentName } from '../components/residentName';
 
 const DOC_NEXT = ['Start review', 'Approve', 'Mark ready for claiming', 'Mark completed'];
 
-const EMPTY_FORM = { full_name: '', email: '', address: '', contact: '', password: '' };
+const EMPTY_FORM = { surname: '', firstName: '', middleName: '', email: '', address: '', contact: '', password: '' };
 
 export default function AdminDashboard() {
   const { profile, createResident } = useAuth();
@@ -32,6 +33,7 @@ export default function AdminDashboard() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const set = (key) => (value) => setForm((current) => ({ ...current, [key]: value }));
+  const setName = (key) => (value) => setForm((current) => ({ ...current, [key]: capitalizeName(value) }));
 
   const loadResidents = useCallback(async () => {
     setLoading(true);
@@ -79,7 +81,7 @@ export default function AdminDashboard() {
   const loadPending = useCallback(async () => {
     setPendLoading(true);
     const { data, error: queryError } = await supabase.from('profiles')
-      .select('id, full_name, email, address, contact, id_path, created_at')
+      .select('id, full_name, email, address, contact, id_path, proof_path, id_address_matches, created_at')
       .eq('role', 'resident').eq('status', 'pending').order('created_at', { ascending: true });
     setPendError(queryError?.message || '');
     setPending(data || []);
@@ -90,6 +92,11 @@ export default function AdminDashboard() {
 
   const viewId = async (p) => {
     const { data, error: urlError } = await supabase.storage.from('ids').createSignedUrl(p.id_path, 120);
+    if (urlError) setPendError(urlError.message); else Linking.openURL(data.signedUrl);
+  };
+
+  const viewProof = async (p) => {
+    const { data, error: urlError } = await supabase.storage.from('ids').createSignedUrl(p.proof_path, 120);
     if (urlError) setPendError(urlError.message); else Linking.openURL(data.signedUrl);
   };
 
@@ -126,7 +133,7 @@ export default function AdminDashboard() {
     setBusy(true);
     setError('');
     setMessage('');
-    const result = await createResident({ ...form, email: form.email.trim() });
+    const result = await createResident({ ...form, full_name: formatResidentName(form), email: form.email.trim() });
     if (result.error) setError(result.error);
     else {
       setForm(EMPTY_FORM);
@@ -152,14 +159,19 @@ export default function AdminDashboard() {
       <View className='mb-6 rounded-2xl border border-line bg-card p-5'>
         <Text className='text-lg font-bold text-ink'>Create resident account</Text>
         <Text className='mb-4 mt-1 text-sm text-muted'>Add the resident details and set an initial password.</Text>
-        <Field label='Full name' value={form.full_name} onChangeText={set('full_name')} placeholder='Juan Dela Cruz' />
+        <View className='flex-row gap-2'>
+          <Field containerClassName='min-w-0 flex-1' labelClassName='h-8 text-xs' labelNumberOfLines={2} label='Surname' value={form.surname} onChangeText={setName('surname')} placeholder='Dela Cruz' />
+          <Field containerClassName='min-w-0 flex-1' labelClassName='h-8 text-xs' labelNumberOfLines={2} label='First name' value={form.firstName} onChangeText={setName('firstName')} placeholder='Juan' />
+          <Field containerClassName='min-w-0 flex-1' labelClassName='h-8 text-xs' labelNumberOfLines={2} label='Middle name (Optional)' value={form.middleName} onChangeText={setName('middleName')} placeholder='e.g. Santos' />
+        </View>
+        <Text className='-mt-1 mb-3 text-xs text-muted'>Example: Dela Cruz, Juan.</Text>
         <Field label='Email address' value={form.email} onChangeText={set('email')} placeholder='resident@example.com' keyboardType='email-address' />
         <Field label='Address' value={form.address} onChangeText={set('address')} placeholder='Purok, Barangay' />
         <Field label='Contact number' value={form.contact} onChangeText={set('contact')} placeholder='09XXXXXXXXX' keyboardType='phone-pad' />
         <Field label='Initial password (at least 8 characters)' value={form.password} onChangeText={set('password')} secure />
         {error ? <Text className='mt-2 text-crimson'>{error}</Text> : null}
         {message ? <Text className='mt-2 text-green-500'>{message}</Text> : null}
-        <Btn label={busy ? 'Creating account...' : 'Create resident account'} onPress={submit} disabled={busy || !form.full_name.trim() || !form.email.trim() || !form.address.trim() || !form.contact.trim() || form.password.length < 8} />
+        <Btn label={busy ? 'Creating account...' : 'Create resident account'} onPress={submit} disabled={busy || !form.surname.trim() || !form.firstName.trim() || !form.email.trim() || !form.address.trim() || !form.contact.trim() || form.password.length < 8} />
       </View>
 
       <View className='mb-2 flex-row items-center justify-between'>
@@ -193,11 +205,13 @@ export default function AdminDashboard() {
           <Text className='font-semibold text-ink'>{p.full_name}</Text>
           <Text className='mt-1 text-sm text-muted'>{p.email} | {p.contact}</Text>
           <Text className='text-sm text-muted'>{p.address}</Text>
+          <Text className='mt-1 text-sm text-muted'>Current address shown on ID: {p.id_address_matches === null ? 'Not recorded' : p.id_address_matches ? 'Yes' : 'No'}</Text>
           {p.id_path ? (
             <Btn outline label='View ID' onPress={() => viewId(p)} />
           ) : (
             <Text className='mt-2 text-sm text-royal'>Has not uploaded an ID yet.</Text>
           )}
+          {p.proof_path ? <Btn outline label='View proof of address' onPress={() => viewProof(p)} /> : null}
           <Field label='Reason (required to reject)' value={reasons[p.id] || ''} onChangeText={(v) => setReasons((r) => ({ ...r, [p.id]: v }))} />
           <View className='flex-row gap-2'>
             <View className='flex-1'><Btn label={pendBusy === p.id ? 'Saving...' : 'Approve'} disabled={!p.id_path || pendBusy !== null} onPress={() => reviewAccount(p, 'approved')} /></View>

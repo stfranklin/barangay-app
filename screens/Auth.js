@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Image, ImageBackground, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { Field } from '../components/ui';
 import { useAuth } from '../components/auth';
+import { capitalizeName, formatResidentName } from '../components/residentName';
 
 const TITLES = { login: 'Sign in', register: 'Create your account', forgot: 'Reset password' };
 
@@ -10,18 +11,19 @@ export default function Auth() {
   const wide = width >= 760;
   const { signIn, signUp, resetPassword } = useAuth();
   const [mode, setMode] = useState('login');
-  const [f, setF] = useState({ name: '', address: '', contact: '', email: '', password: '', confirm: '' });
+  const [f, setF] = useState({ surname: '', firstName: '', middleName: '', address: '', contact: '', email: '', password: '', confirm: '' });
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (key) => (value) => setF((form) => ({ ...form, [key]: value }));
+  const setName = (key) => (value) => setF((form) => ({ ...form, [key]: capitalizeName(value) }));
   const go = (nextMode) => { setMode(nextMode); setErr(''); setMsg(''); };
   const email = f.email.trim();
 
   const ready =
     mode === 'login' ? email && f.password
     : mode === 'forgot' ? email
-    : f.name.trim() && f.address.trim() && f.contact.trim() && email && f.password.length >= 6 && f.password === f.confirm;
+    : f.surname.trim() && f.firstName.trim() && f.address.trim() && f.contact.trim() && email && f.password.length >= 6 && f.password === f.confirm;
 
   const submit = async () => {
     setBusy(true);
@@ -34,7 +36,7 @@ export default function Auth() {
       const error = await resetPassword(email);
       if (error) setErr(error); else setMsg('If that email is registered, a reset link was sent.');
     } else {
-      const { error, needsConfirm } = await signUp({ ...f, name: f.name.trim(), address: f.address.trim(), contact: f.contact.trim(), email });
+      const { error, needsConfirm } = await signUp({ ...f, name: formatResidentName(f), address: f.address.trim(), contact: f.contact.trim(), email });
       if (error) setErr(error);
       else if (needsConfirm) {
         setMode('login');
@@ -102,7 +104,12 @@ export default function Auth() {
 
           {mode === 'register' && (
             <>
-              <Field label='Full name' value={f.name} onChangeText={set('name')} placeholder='Juan Dela Cruz' />
+              <View className='flex-row gap-2'>
+                <Field containerClassName='min-w-0 flex-1' labelClassName='h-8 text-xs' labelNumberOfLines={2} label='Surname' value={f.surname} onChangeText={setName('surname')} placeholder='Dela Cruz' />
+                <Field containerClassName='min-w-0 flex-1' labelClassName='h-8 text-xs' labelNumberOfLines={2} label='First name' value={f.firstName} onChangeText={setName('firstName')} placeholder='Juan' />
+                <Field containerClassName='min-w-0 flex-1' labelClassName='h-8 text-xs' labelNumberOfLines={2} label='Middle name (Optional)' value={f.middleName} onChangeText={setName('middleName')} placeholder='e.g. Santos' />
+              </View>
+              <Text className='-mt-1 mb-3 text-xs text-[#66748b]'>Example: Dela Cruz, Juan.</Text>
               <Field label='Address' value={f.address} onChangeText={set('address')} placeholder='Purok, Barangay' />
               <Field label='Contact number' value={f.contact} onChangeText={set('contact')} placeholder='09XXXXXXXXX' keyboardType='phone-pad' />
             </>
